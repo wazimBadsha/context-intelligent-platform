@@ -29,6 +29,44 @@ export function registerIngestionRoutes(
   app: FastifyInstance,
   dependencies: { pool: Pool; storage: RawUploadStorage }
 ): void {
+  app.post("/ingestion/preview", async (request, reply) => {
+    if (!request.tenantId || !request.actorId) {
+      return reply.code(401).send({ error: "AUTHENTICATION_REQUIRED" });
+    }
+
+    let fileBuffer: Buffer | undefined;
+    let filename = "";
+    try {
+      for await (const part of request.parts()) {
+        if (part.type === "file") {
+          filename = part.filename;
+          fileBuffer = await part.toBuffer();
+          break;
+        }
+      }
+      if (!fileBuffer || !filename) {
+        return reply.code(400).send({ error: "FILE_REQUIRED", message: "Choose a CSV or XLSX file to preview its columns." });
+      }
+      const rows = await parseTabularFile(fileBuffer, filename);
+      const columns = [...new Set(rows.flatMap((row) => Object.keys(row)))].sort((left, right) => left.localeCompare(right));
+      if (!columns.length) {
+        return reply.code(400).send({ error: "NO_COLUMNS_FOUND", message: "The file has no readable header columns or data rows." });
+      }
+      return reply.code(200).send({
+        filename,
+        columns,
+        sample_row_count: Math.min(rows.length, 3),
+        synthetic_demo_notice: true
+      });
+    } catch (error) {
+      request.log.warn({ err: error }, "Ingestion preview failed");
+      return reply.code(400).send({
+        error: "INGESTION_PREVIEW_FAILED",
+        message: error instanceof Error ? error.message : "The file columns could not be read."
+      });
+    }
+  });
+
   app.post("/ingestion/upload", async (request, reply) => {
     const tenantId = request.tenantId;
     if (!tenantId) return reply.code(400).send({ error: "INVALID_TENANT_CONTEXT" });

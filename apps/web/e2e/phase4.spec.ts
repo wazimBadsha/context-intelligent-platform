@@ -18,6 +18,9 @@ test("CSV ingestion, quarantine, approval, mocked dispatch and tenant isolation"
     mimeType: "text/csv",
     buffer: Buffer.from(csv, "utf8")
   });
+  const eventIdMapping = page.getByLabel("Event ID");
+  await expect(eventIdMapping).toBeVisible({ timeout: 30_000 });
+  await eventIdMapping.selectOption("event_id");
   await page.getByRole("button", { name: "Upload and validate" }).click();
   await expect(page.getByText(/Upload processed\./)).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("Inserted", { exact: true })).toBeVisible();

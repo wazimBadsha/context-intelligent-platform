@@ -1,27 +1,32 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import { apiFetch } from "../../lib/api";
 import type { ApiList, QuarantineRow } from "../../lib/types";
 import { useWorkspace } from "../workspace-shell";
 import { Badge, EmptyState, ErrorState, formatDate, LoadingState, PageHeading, Panel } from "../ui";
 
 type UploadSummary = { batchId: string; inserted: number; duplicates: number; quarantined: number; archiveKey: string };
+type UploadPreview = { filename: string; columns: string[]; sample_row_count: number };
 
-const defaultMapping = {
-  source_event_id: "event_id",
-  event_type: "event_type",
-  occurred_at: "occurred_at",
-  "identifiers.email": "email",
-  "identifiers.phone": "phone",
-  "identifiers.display_name": "customer_name",
-  "payload.amount": "amount"
-};
+const MAPPING_FIELDS = [
+  { key: "source_event_id", label: "Event ID", hint: "A unique reference for each event." },
+  { key: "event_type", label: "Event type", hint: "For example: order_placed or complaint_opened." },
+  { key: "occurred_at", label: "Event date and time", hint: "When the activity happened." },
+  { key: "identifiers.email", label: "Customer email", hint: "Used to connect activity to a customer." },
+  { key: "identifiers.phone", label: "Customer phone", hint: "Used to connect activity to a customer." },
+  { key: "identifiers.display_name", label: "Customer name", hint: "The name shown in the customer directory." },
+  { key: "identifiers.external_customer_id", label: "Customer reference", hint: "The source system's customer ID." },
+  { key: "payload.amount", label: "Amount", hint: "Optional order amount or event value." }
+] as const;
 
 export function ConnectionsScreen() {
   const { ready, revision } = useWorkspace();
   const [file, setFile] = useState<File | null>(null);
-  const [mapping, setMapping] = useState(JSON.stringify(defaultMapping, null, 2));
+  const [columns, setColumns] = useState<string[]>([]);
+  const [mapping, setMapping] = useState<Record<string, string>>({});
+  const [previewing, setPreviewing] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [sourceSystem, setSourceSystem] = useState("csv");
   const [uploading, setUploading] = useState(false);
   const [summary, setSummary] = useState<UploadSummary | null>(null);
@@ -40,17 +45,45 @@ export function ConnectionsScreen() {
   }, []);
   useEffect(() => { if (ready) void loadQuarantine(); }, [ready, revision, loadQuarantine]);
 
+  async function previewFile(nextFile: File | null) {
+    setFile(nextFile);
+    setColumns([]);
+    setMapping({});
+    setPreviewError(null);
+    setSummary(null);
+    if (!nextFile) return;
+
+    const form = new FormData();
+    form.set("file", nextFile, nextFile.name);
+    setPreviewing(true);
+    try {
+      const result = await apiFetch<UploadPreview>("/ingestion/preview", { method: "POST", body: form });
+      setColumns(result.columns);
+      if (!result.columns.length) setPreviewError("No column names could be read from this file.");
+    } catch (caught) {
+      setPreviewError(caught instanceof Error ? caught.message : "Column names could not be previewed.");
+    } finally {
+      setPreviewing(false);
+    }
+  }
+
+  function updateMapping(target: string, sourceColumn: string) {
+    setMapping((current) => {
+      const next = { ...current };
+      if (sourceColumn) next[target] = sourceColumn;
+      else delete next[target];
+      return next;
+    });
+  }
+
   async function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!file) { setNotice("Choose a CSV or Excel workbook first."); return; }
-    let parsedMapping: unknown;
-    try { parsedMapping = JSON.parse(mapping) as unknown; }
-    catch { setNotice("Column mapping must be valid JSON."); return; }
     setUploading(true); setNotice(null); setSummary(null);
     try {
       const form = new FormData();
       form.set("sourceSystem", sourceSystem);
-      form.set("columnMapping", JSON.stringify(parsedMapping));
+      form.set("columnMapping", JSON.stringify(mapping));
       form.set("file", file, file.name);
       const result = await apiFetch<UploadSummary>("/ingestion/upload", { method: "POST", body: form });
       setSummary(result);
@@ -62,13 +95,58 @@ export function ConnectionsScreen() {
 
   return (
     <main className="content-wrap">
-      <PageHeading eyebrow="Data connections" title="Bring your existing data together." description="Start with a CSV or Excel export. Each accepted row is checked, duplicate events are skipped, and rows needing attention are kept for review." />
+      <PageHeading eyebrow="Data connections" title="Bring your existing data together." description="Start with a CSV or Excel export. Match the columns once, then review accepted, duplicate and quarantined rows." />
       <div className="grid grid-2">
         <Panel title="Upload a data file" subtitle="CSV and XLSX are supported. The raw file is archived before row processing.">
           <form className="stack" onSubmit={(event) => void upload(event)}>
-            <label className="form-field"><span className="field-label">File</span><input className="input" type="file" accept=".csv,.xlsx" onChange={(event) => setFile(event.target.files?.[0] ?? null)} /></label>
-            <label className="form-field"><span className="field-label">Source system</span><select className="select" value={sourceSystem} onChange={(event) => setSourceSystem(event.target.value)}><option value="csv">CSV export</option><option value="shopify">Shopify export</option><option value="woocommerce">WooCommerce export</option><option value="pos">Point of sale</option><option value="whatsapp">WhatsApp export</option><option value="gmail">Email export</option></select></label>
-            <label className="form-field"><span className="field-label">Column mapping (JSON)</span><textarea className="textarea code" style={{ minHeight: 180 }} value={mapping} onChange={(event) => setMapping(event.target.value)} /></label>
+            <label className="form-field">
+              <span className="field-label">File</span>
+              <input
+                className="input"
+                type="file"
+                accept=".csv,.xlsx"
+                onChange={(event: ChangeEvent<HTMLInputElement>) => void previewFile(event.target.files?.[0] ?? null)}
+              />
+            </label>
+            <label className="form-field">
+              <span className="field-label">Source system</span>
+              <select className="select" value={sourceSystem} onChange={(event) => setSourceSystem(event.target.value)}>
+                <option value="csv">CSV export</option><option value="shopify">Shopify export</option>
+                <option value="woocommerce">WooCommerce export</option><option value="pos">Point of sale</option>
+                <option value="whatsapp">WhatsApp export</option><option value="gmail">Email export</option>
+              </select>
+            </label>
+            <div className="panel" style={{ padding: 13, boxShadow: "none" }}>
+              <div className="panel-heading">
+                <div>
+                  <h3 className="panel-title">Match your columns</h3>
+                  <div className="small muted">Choose which file column contains each piece of information.</div>
+                </div>
+                {previewing ? <Badge tone="warning">Reading file…</Badge> : columns.length ? <Badge tone="success">{columns.length} columns found</Badge> : null}
+              </div>
+              {previewError ? <div className="error-state small" role="alert">{previewError} You can still upload and let automatic matching try common column names.</div> : null}
+              {columns.length ? (
+                <div className="stack">
+                  {MAPPING_FIELDS.map((field) => (
+                    <label className="form-field" key={field.key}>
+                      <span className="field-label">{field.label}<span className="muted" style={{ fontWeight: 400 }}> — {field.hint}</span></span>
+                      <select
+                        className="select"
+                        aria-label={field.label}
+                        value={mapping[field.key] ?? ""}
+                        onChange={(event) => updateMapping(field.key, event.target.value)}
+                      >
+                        <option value="">Automatic matching</option>
+                        {columns.map((column) => <option value={column} key={column}>{column}</option>)}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              ) : (
+                <div className="empty-state">{file ? "Reading the file headers…" : "Choose a file to see its available column names here."}</div>
+              )}
+              <div className="small muted" style={{ marginTop: 9 }}>Columns not mapped above are left in the original upload archive. Required event fields that cannot be identified will be sent to review.</div>
+            </div>
             <button className="button" type="submit" disabled={uploading || !file}>{uploading ? "Processing file…" : "Upload and validate"}</button>
           </form>
           {notice ? <div className="small" role="status" style={{ marginTop: 12 }}>{notice}</div> : null}
