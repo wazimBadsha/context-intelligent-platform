@@ -47,7 +47,7 @@ async function seedRecommendation(
   const channel = options.channel ?? (customer ? "whatsapp" : "internal_task");
   const isHoldout = options.holdout ?? false;
   const status = options.status ?? (isHoldout ? "HOLDOUT_SUPPRESSED" : "PENDING_REVIEW");
-  const occurredAt = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const occurredAt = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
   const eventType = customer ? "order_placed" : "inventory_updated";
   const facts = [{
     event_id: eventId,
@@ -194,9 +194,16 @@ test("approval state machine validates contract, expires stale items, advances C
     );
     assert.equal(shortReason.statusCode, 400);
 
-    const mismatchedReviewer = await approve(
-      app, tenantId, approved.recommendationId, "APPROVED", {}, "forged-reviewer"
-    );
+    const mismatchedReviewer = await app.inject({
+      method: "POST",
+      url: "/recommendations/" + approved.recommendationId + "/approval",
+      headers: auth(tenantId, "verified-reviewer"),
+      payload: {
+        recommendation_id: approved.recommendationId,
+        reviewer_id: REVIEWER,
+        decision: "APPROVED"
+      }
+    });
     assert.equal(mismatchedReviewer.statusCode, 403);
 
     const approvedResponse = await approve(app, tenantId, approved.recommendationId, "APPROVED");
