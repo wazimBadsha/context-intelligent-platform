@@ -11,22 +11,30 @@ ALTER TABLE action_outcomes
 -- before applying the Phase 3 channel constraint, backfilling historical
 -- records from the recommendation's approved/suggested channel.
 ALTER TABLE action_outcomes
-  ADD COLUMN IF NOT EXISTS channel TEXT;
+  ADD COLUMN IF NOT EXISTS channel TEXT,
+  ADD COLUMN IF NOT EXISTS executed_at TIMESTAMPTZ;
 
 UPDATE action_outcomes ao
-   SET channel = COALESCE(r.suggested_action->>'channel', 'internal_task')
+   SET channel = COALESCE(r.suggested_action->>'channel', 'internal_task'),
+       executed_at = COALESCE(ao.executed_at, r.created_at, NOW())
   FROM recommendations r
  WHERE r.tenant_id = ao.tenant_id
    AND r.id = ao.recommendation_id
-   AND ao.channel IS NULL;
+   AND (ao.channel IS NULL OR ao.executed_at IS NULL);
 
 UPDATE action_outcomes
    SET channel = 'internal_task'
  WHERE channel IS NULL;
 
+UPDATE action_outcomes
+   SET executed_at = NOW()
+ WHERE executed_at IS NULL;
+
 ALTER TABLE action_outcomes
   ALTER COLUMN channel SET DEFAULT 'internal_task',
-  ALTER COLUMN channel SET NOT NULL;
+  ALTER COLUMN channel SET NOT NULL,
+  ALTER COLUMN executed_at SET DEFAULT NOW(),
+  ALTER COLUMN executed_at SET NOT NULL;
 
 ALTER TABLE action_outcomes
   DROP CONSTRAINT IF EXISTS action_outcomes_delivery_status_check;
