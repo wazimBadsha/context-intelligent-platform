@@ -45,6 +45,53 @@ jobs:
         with:
           node-version: 22
 
+      - name: Install API dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Validate JSON contract syntax and Draft 2020-12 schemas
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const Ajv2020 = require("ajv/dist/2020");
+          const addFormats = require("ajv-formats");
+
+          const contractDir = "contracts";
+          const schemaFiles = fs.readdirSync(contractDir)
+            .filter((name) => name.endsWith(".schema.json"))
+            .sort();
+
+          if (schemaFiles.length === 0) {
+            throw new Error("No contracts/*.schema.json files were found.");
+          }
+
+          const ajv = new Ajv2020({ allErrors: true, strict: true });
+          addFormats(ajv);
+
+          for (const filename of schemaFiles) {
+            const schemaPath = path.join(contractDir, filename);
+            let schema;
+            try {
+              schema = JSON.parse(fs.readFileSync(schemaPath, "utf8"));
+            } catch (error) {
+              throw new Error(`Invalid JSON in ${schemaPath}: ${String(error)}`);
+            }
+
+            if (schema.$schema !== "https://json-schema.org/draft/2020-12/schema") {
+              throw new Error(`${schemaPath} must declare JSON Schema Draft 2020-12.`);
+            }
+
+            try {
+              ajv.compile(schema);
+            } catch (error) {
+              throw new Error(`Invalid Draft 2020-12 schema ${schemaPath}: ${String(error)}`);
+            }
+            console.log(`PASS ${schemaPath}`);
+          }
+
+          console.log(`Validated ${schemaFiles.length} Draft 2020-12 JSON schemas.`);
+          NODE
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -147,9 +194,6 @@ jobs:
           cp .env.example .env
           sed -i 's/replace-with-local-secret/ci-secret/g' .env
           docker compose config --quiet
-
-      - name: Install API dependencies
-        run: npm install --no-audit --no-fund
 
       - name: Strict TypeScript check
         run: npm run typecheck
