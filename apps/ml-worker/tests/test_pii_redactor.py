@@ -27,6 +27,17 @@ def test_banned_speculative_profiling_terms_raise(term: str) -> None:
         assert_no_speculative_profiling("The customer seems " + term + ".")
 
 
+
+@pytest.mark.parametrize(
+    "phone",
+    ["+919876543210", "98765 43210", "09876543210"],
+)
+def test_redacts_common_indian_mobile_formats(phone: str) -> None:
+    safe = redact_pii_for_llm("Call " + phone + " for an update.")
+    assert phone not in safe
+    assert "[PHONE_REDACTED]" in safe
+
+
 def test_prompt_context_redacts_pii_from_evidence_fields() -> None:
     tenant_id = "20000000-0000-4000-8000-000000000001"
     customer = {
