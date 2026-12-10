@@ -137,6 +137,7 @@ jobs:
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/002_rls_policies.sql
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/003_phase1_governance.sql
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/004_phase2_intelligence.sql
+          psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/005_phase3_action_gateway.sql
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT version();"
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT extversion FROM pg_extension WHERE extname = 'vector';"
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT rolname, rolsuper FROM pg_roles WHERE rolname = 'app_user';"
@@ -153,7 +154,13 @@ jobs:
             ('10000000-0000-4000-8000-000000000011', 'Identity Tenant', 'ecommerce'),
             ('10000000-0000-4000-8000-000000000012', 'DPDP Tenant', 'ecommerce'),
             ('20000000-0000-4000-8000-000000000001', 'Synthetic Phase 2 Tenant A', 'ecommerce'),
-            ('20000000-0000-4000-8000-000000000002', 'Synthetic Phase 2 Tenant B', 'ecommerce')
+            ('20000000-0000-4000-8000-000000000002', 'Synthetic Phase 2 Tenant B', 'ecommerce'),
+            ('30000000-0000-4000-8000-000000000001', 'Phase 3 Approval Tenant', 'ecommerce'),
+            ('30000000-0000-4000-8000-000000000002', 'Phase 3 Action Tenant', 'ecommerce'),
+            ('30000000-0000-4000-8000-000000000003', 'Phase 3 Attribution Tenant', 'ecommerce'),
+            ('30000000-0000-4000-8000-000000000004', 'Phase 3 Isolation Tenant A', 'ecommerce'),
+            ('30000000-0000-4000-8000-000000000005', 'Phase 3 Isolation Tenant B', 'ecommerce'),
+            ('30000000-0000-4000-8000-000000000006', 'Phase 3 Erasure Tenant', 'ecommerce')
           ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name;
           SQL
 

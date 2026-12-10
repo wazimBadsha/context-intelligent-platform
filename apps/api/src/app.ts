@@ -7,6 +7,9 @@ import { registerIngestionRoutes } from "./modules/ingestion/routes";
 import type { RawUploadStorage } from "./modules/ingestion/storage";
 import { registerGovernanceRoutes } from "./modules/governance/routes";
 import { registerCopilotRoutes } from "./modules/copilot/routes";
+import { registerRecommendationRoutes } from "./modules/recommendations/routes";
+import { registerApprovalRoutes } from "./modules/approvals/routes";
+import { registerActionRoutes } from "./modules/actions/routes";
 
 export async function buildApp(dependencies: {
   pool: Pool;
@@ -25,5 +28,8 @@ export async function buildApp(dependencies: {
   registerIngestionRoutes(app, dependencies);
   registerGovernanceRoutes(app, dependencies.pool);
   registerCopilotRoutes(app, dependencies.pool);
+  registerRecommendationRoutes(app, dependencies.pool);
+  registerApprovalRoutes(app, dependencies.pool);
+  registerActionRoutes(app, dependencies.pool);
   return app;
 }
