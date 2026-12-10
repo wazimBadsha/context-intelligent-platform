@@ -34,33 +34,50 @@ Additional mandatory controls: forced PostgreSQL RLS using non-superuser `app_us
 
 | Phase | Scope | Status | Required exit evidence |
 |---|---|---|---|
-| 0 | Repo scaffold, PostgreSQL 16 + pgvector 0.8+, Redis, LocalStack S3/SQS, CI, base migrations | **IN PROGRESS** | Docker Compose runtime, migration success, actual `app_user` forced-RLS verification, CI green |
-| 1 | Contracts, messy CSV ingestion/quarantine, identity resolution, DPDP consent/erasure, tenant isolation | BLOCKED | Contract tests, row-level quarantine, identity provenance, cross-tenant API/worker/vector tests, DPDP/audit tests |
+| 0 | Repo scaffold, PostgreSQL 16 + pgvector 0.8+, Redis, LocalStack S3/SQS, CI, base migrations | **COMPLETE — RUNTIME VALIDATED** | Live PostgreSQL 16.16 + pgvector 1.0.0; migrations 001–003; non-superuser `app_user`; S3 upload archive; Compose configuration; CI run #14 green |
+| 1 | Contracts, messy CSV ingestion/quarantine, identity resolution, DPDP consent/erasure, tenant isolation | **COMPLETE — VALIDATION GATE PASSED** | Six live integration tests passed: forced RLS, HNSW vector isolation, fail-closed context, CSV/XLSX idempotency/quarantine, identity provenance, DPDP audit/erasure, and JWT tenant-claim enforcement |
 | 2 | Three-tier temporal memory, feature generation, strategy routing, evidence/policy engine, PII-safe LLM, 8-state Copilot | NOT STARTED | Decay/router/evidence/privacy tests and all Copilot lifecycle-state tests |
 | 3 | Approval state machine, idempotent Action Gateway, holdout-aware outcome measurement | NOT STARTED | Unauthorized/expired/revoked/holdout dispatch rejection, approved idempotent dispatch, attribution tests |
 | 4 | Six-screen Next.js workspace and synthetic multi-channel e-commerce demo | NOT STARTED | E2E coverage for Overview, Intelligence, Customers, Context Explorer, Copilot, Connections |
 
-## Phase 0 migrated files
+## Phase 0 + Phase 1 implementation files
 
 | File | Purpose | Current verification |
 |---|---|---|
-| `docker-compose.yml` | PostgreSQL + pgvector, Redis, LocalStack S3/SQS | Static Compose configuration validated; container runtime still pending |
-| `.env.example` | Local configuration placeholders | Present |
+| `docker-compose.yml` | PostgreSQL + pgvector, Redis 7, LocalStack S3/SQS | Compose configuration validated in CI; live PostgreSQL and LocalStack S3 exercised by the CI job; Redis remains available in the local stack but is not required by Phase 1 tests |
+| `.env.example` | Local configuration placeholders, including separate DB credentials and `JWT_SECRET` | Present; JWT secret requirement documented |
 | `.gitignore` | Local build/runtime exclusions | Present |
-| `db/init/00-create-app-user.sh` | Create non-superuser app role | Present; runtime role verification pending |
-| `db/migrations/001_initial_schema.sql` | Base tenant, customer, event, memory, recommendation and audit schema | Static presence verified; apply/runtime pending |
-| `db/migrations/002_rls_policies.sql` | Forced RLS policies and app role grants | Static `FORCE ROW LEVEL SECURITY` check passed; runtime isolation pending |
-| `.github/workflows/context-intelligence-ci.yml` | Root-layout Phase 0 static bootstrap CI | CI passed on PR and post-merge main |
+| `db/init/00-create-app-user.sh` | Create non-superuser app role | CI role bootstrap passed; API/test clients assert `current_user = app_user` and `rolsuper = false` |
+| `db/migrations/001_initial_schema.sql` | Base tenant, customer, event, memory, recommendation and audit schema | Applied successfully to live PostgreSQL 16.16 in CI |
+| `db/migrations/002_rls_policies.sql` | Forced RLS policies and app role grants | Applied successfully; live cross-tenant and unset-context tests passed as `app_user` |
+| `db/migrations/003_phase1_governance.sql` | `dispatched_payload`, quarantine row fingerprint/idempotency, append-only audit enforcement | Applied successfully to live PostgreSQL; UPDATE/DELETE rejected for `app_user` |
+| `.github/workflows/context-intelligence-ci.yml` | Live PostgreSQL 16 + pgvector and LocalStack S3 CI; migration, typecheck and integration gates | [Run #14](https://github.com/wazimBadsha/context-intelligent-platform/actions/runs/48470444778): SUCCESS |
+| `contracts/canonical_event.schema.json` | Canonical event JSON Schema contract | AJV 2020 validation exercised by real ingestion suite |
+| `apps/api/src/modules/ingestion/` | CSV/XLSX parsing, configured column mapping, S3-compatible raw archive, idempotent event inserts, row-level quarantine | Real CSV and XLSX tests passed; 10 accepted, 2 duplicates, 3 quarantined; exact file re-upload produced no new events/quarantine rows |
+| `apps/api/src/modules/identity/` | Email/phone normalization and deterministic identity linking with provenance | Shopify + WhatsApp exact phone match passed; name-only candidate remains separate and `PROPOSED` |
+| `apps/api/src/modules/governance/` | Consent lifecycle, PII erasure and audit logging | `GRANTED`, `REVOKED`, `ERASURE_REQUESTED`, `ERASED`, cross-table redaction and audit immutability test passed |
+| `apps/api/src/middleware/tenantContext.ts` | Tenant-scoped transaction context sourced from verified JWT claims | Unsigned access rejected; caller-controlled tenant header switching rejected; `SET LOCAL` RLS tests passed |
 
 ## Mandatory acceptance scenarios
 
-1. **Tenant isolation:** Tenant A cannot read Tenant B across every tenant-owned table, endpoint, worker, pgvector search and LLM prompt context. Unset tenant context fails closed. Tests run as `app_user`, not a superuser or table owner.
+1. **Tenant isolation:** Tenant A cannot read Tenant B across tenant-owned tables and HNSW cosine-similarity results. Unset tenant context fails closed. API tenant scope is sourced from a verified HS256 JWT claim; unsigned requests and attempts to override the claim with `x-tenant-id` are rejected. Tests run as `app_user`, not a superuser or table owner. Worker/LLM prompt-context isolation remains a later-phase dependency.
 2. **Messy CSV:** 10 valid rows ingest, 2 duplicates remain idempotent, 3 malformed rows enter `ingestion_quarantine` with actionable row-level errors.
 3. **Identity resolution:** normalized exact email/phone identifiers link deterministically; ambiguous name-only matches remain `PROPOSED`.
 4. **Strategy and temporal decay:** cold-start and mature tenants route per plan; high-risk work remains deterministic; temporal weight halves at the configured half-life.
 5. **Approvals and holdouts:** pending, holdout, expired and revoked-consent dispatches fail; approved dispatch is idempotent; holdout outcomes remain separate and never enter drafting/approval.
 6. **Evidence, privacy and Copilot:** exact event IDs are present in evidence; observed/inferred/unknown remain separate; PII redaction and anti-profiling tests pass; all eight Copilot states and transitions are tested.
 7. **DPDP and audit:** revoked consent blocks outreach; erasure scrubs dependent PII and appends audit; application role cannot UPDATE or DELETE audit rows.
+
+## Phase 0 runtime and Phase 1 validation evidence
+
+- CI run [#14](https://github.com/wazimBadsha/context-intelligent-platform/actions/runs/48470444778): **SUCCESS** on commit `6bb7182c3faf5da66955b6889a4bed947405975e`.
+- Database service: PostgreSQL **16.16** with pgvector **1.0.0** (satisfies the 0.8+ requirement).
+- Migration commands passed against the live service: `psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/001_initial_schema.sql`, then the same command for `002_rls_policies.sql` and `003_phase1_governance.sql`.
+- `app_user` was created as a non-superuser. API/test clients use only `APP_DATABASE_URL`; role assertions and the six live tests verify `current_user = app_user` and `rolsuper = false`. Administrative credentials are step-scoped in CI solely for role provisioning, migration application, and static tenant-fixture seeding.
+- `npm run typecheck`: **PASS**. `npm test`: **PASS — 6 tests, 6 passed, 0 failed**.
+- Covered tests: DPDP consent/erasure + immutable audit; cross-channel identity; messy CSV ingestion + re-upload idempotency + raw S3 archive; XLSX parsing; RLS + pgvector HNSW + unset-context fail-closed; verified JWT tenant context and forged-header rejection.
+- Docker Compose configuration validation passed. Redis 7 remains part of the local Compose stack but is not started in CI because none of the Phase 0/1 acceptance tests depend on it.
+- Runtime configuration: deployments must provision `JWT_SECRET` (at least 32 random bytes); `JWT_ISSUER` and `JWT_AUDIENCE` can further restrict accepted tokens. The API deliberately ignores `x-tenant-id` and `x-actor-id` as authority sources.
 
 ## Migration and CI evidence
 
@@ -80,4 +97,4 @@ The misplaced project files and temporary workflow were removed from `airtag-net
 
 ## Next action
 
-Complete Phase 0 runtime validation in this repository only. Before each phase, record exact files to create/modify, implement tests, run the tests and document the evidence before advancing.
+Phase 0 Runtime Validation and the complete Phase 1 Validation Gate are complete for the requested scope. **Do not start Phase 2 in this iteration.** Phase 2 remains NOT STARTED and still requires temporal memory decay, feature generation, strategy routing, evidence/policy governance, PII-safe LLM orchestration and the eight-state Copilot lifecycle tests. Open PR #2 for review with the CI #14 evidence.

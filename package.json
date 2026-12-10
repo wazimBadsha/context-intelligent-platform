@@ -1,0 +1,30 @@
+{
+  "name": "context-intelligence-platform",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test --test-concurrency=1 dist/apps/api/tests/*.test.js",
+    "start": "npm run build && node dist/apps/api/src/server.js",
+    "check": "npm run typecheck && npm test"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.750.0",
+    "@fastify/multipart": "9.0.3",
+    "ajv": "8.17.1",
+    "ajv-formats": "3.0.1",
+    "csv-parse": "5.6.0",
+    "exceljs": "4.4.0",
+    "fastify": "5.2.1",
+    "libphonenumber-js": "1.11.20",
+    "pg": "8.13.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.13.11",
+    "@types/pg": "8.11.11",
+    "typescript": "5.7.3"
+  }
+}

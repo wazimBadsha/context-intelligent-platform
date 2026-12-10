@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CanonicalEvent",
+  "type": "object",
+  "required": ["tenant_id", "source_system", "source_event_id", "event_type", "occurred_at", "identifiers", "payload"],
+  "properties": {
+    "tenant_id": { "type": "string", "format": "uuid" },
+    "source_system": {
+      "type": "string",
+      "enum": ["shopify", "woocommerce", "pos", "whatsapp", "instagram", "gmail", "csv"]
+    },
+    "source_event_id": { "type": "string", "minLength": 1 },
+    "event_type": {
+      "type": "string",
+      "enum": [
+        "order_placed", "order_delivered", "message_received", "message_sent",
+        "complaint_opened", "quote_sent", "quote_accepted", "inventory_updated"
+      ]
+    },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "identifiers": {
+      "type": "object",
+      "properties": {
+        "email": { "type": ["string", "null"] },
+        "phone": { "type": ["string", "null"] },
+        "external_customer_id": { "type": ["string", "null"] },
+        "display_name": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "payload": { "type": "object" }
+  },
+  "additionalProperties": false
+}
