@@ -29,7 +29,7 @@ def generate_customer_features(
         raise ValueError("Feature reference_time must be timezone-aware.")
     reference = reference.astimezone(timezone.utc)
     customers = connection.execute(
-        "SELECT id, tenant_id, consent_status, lifecycle_stage FROM customers WHERE tenant_id = %s ORDER BY id",
+        "SELECT id, tenant_id, consent_status FROM customers WHERE tenant_id = %s ORDER BY id",
         (tenant_id,),
     ).fetchall()
     event_rows = connection.execute(

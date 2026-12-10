@@ -1,4 +1,4 @@
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { randomUUID } from "node:crypto";
 import { withTenantTransaction } from "../../middleware/tenantContext";
 import {
@@ -53,9 +53,7 @@ function assertContract(value: CopilotRunContract): void {
   if (errors.length) throw new InvalidCopilotContractError(errors);
 }
 
-async function fetchRun(client: {
-  query: (sql: string, values?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>;
-}, tenantId: string, runId: string): Promise<CopilotRow> {
+async function fetchRun(client: PoolClient, tenantId: string, runId: string): Promise<CopilotRow> {
   const result = await client.query(
     "SELECT id, tenant_id, customer_id, initiated_by, query_text, state, clarification_prompt, " +
     "observed_facts, inferred_signals, unknown_gaps, confidence, recommendation_id, error_detail " +

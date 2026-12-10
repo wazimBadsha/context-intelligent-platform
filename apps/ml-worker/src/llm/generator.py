@@ -45,8 +45,10 @@ def build_prompt_context(
         str(customer.get("primary_phone_e164") or "") if customer else "",
     ]
     safe_events: list[dict[str, Any]] = []
+    available_event_ids: set[str] = set()
     for event in events:
         assert_tenant_record(event, tenant_id)
+        available_event_ids.add(str(event["id"]))
         safe_events.append({
             "event_id": str(event["id"]),
             "event_type": str(event["event_type"]),
@@ -60,6 +62,11 @@ def build_prompt_context(
                 sensitive_values=sensitive_values,
             ),
         })
+    observed_facts = recommendation["observed_facts"]
+    for fact in observed_facts:
+        event_id = str(fact.get("event_id", ""))
+        if not event_id or event_id not in available_event_ids:
+            raise ValueError("Recommendation evidence event is missing from tenant-owned prompt records.")
     context = {
         "tenant_id": str(tenant_id),
         "action_type": recommendation["action_type"],

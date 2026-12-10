@@ -93,7 +93,7 @@ def score_mature_candidates(
           AND o.attribution_type = 'INTERVENTION'
           AND o.outcome_status IN ('CONVERTED', 'REPLIED', 'NO_RESPONSE', 'NEGATIVE')
           AND r.is_holdout = FALSE
-        ORDER BY o.executed_at
+        ORDER BY COALESCE(o.measured_at, r.created_at)
         """,
         (tenant_id,),
     ).fetchall()
