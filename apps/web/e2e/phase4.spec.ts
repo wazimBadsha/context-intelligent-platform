@@ -196,5 +196,5 @@ test("CSV ingestion, quarantine, approval, mocked dispatch and tenant isolation"
     JSON.stringify(investigationResult.unknown_gaps)
   ).toBe("EVIDENCE_READY");
   expect(investigationResult.observed_facts?.length ?? 0).toBeGreaterThan(0);
-  await expect(page.getByText("Evidence gathered")).toBeVisible();
+  await expect(page.getByText("Evidence gathered", { exact: true })).toBeVisible();
 });
