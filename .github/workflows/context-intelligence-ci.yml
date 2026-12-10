@@ -1,4 +1,4 @@
-name: Context Intelligence Phase 0 Runtime and Phase 1 CI
+name: Context Intelligence Phase 2 Validation Gate
 
 on:
   pull_request:
@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  phase0-runtime-and-phase1:
+  phase2-validation-gate:
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -35,6 +35,8 @@ jobs:
       AWS_REGION: us-east-1
       AWS_ACCESS_KEY_ID: test
       AWS_SECRET_ACCESS_KEY: test
+      PHASE2_TENANT_IDS: 20000000-0000-4000-8000-000000000001,20000000-0000-4000-8000-000000000002
+      PHASE2_AS_OF: 2026-12-10T00:00:00Z
 
     steps:
       - uses: actions/checkout@v4
@@ -42,6 +44,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: apps/ml-worker/requirements.txt
 
       - name: Install PostgreSQL client
         run: |
@@ -74,18 +82,19 @@ jobs:
           APP_USER_PASSWORD: ci-app-user-password
         run: sh db/init/00-create-app-user.sh
 
-      - name: Apply Phase 0 and Phase 1 migrations to live PostgreSQL 16
+      - name: Apply Phase 0, Phase 1 and Phase 2 migrations to live PostgreSQL 16
         env:
           ADMIN_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/context_intelligence
         run: |
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/001_initial_schema.sql
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/002_rls_policies.sql
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/003_phase1_governance.sql
+          psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/004_phase2_intelligence.sql
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT version();"
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT extversion FROM pg_extension WHERE extname = 'vector';"
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT rolname, rolsuper FROM pg_roles WHERE rolname = 'app_user';"
 
-      - name: Seed immutable integration-test tenant fixtures
+      - name: Provision isolated integration-test tenants
         env:
           ADMIN_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/context_intelligence
         run: |
@@ -95,9 +104,23 @@ jobs:
             ('10000000-0000-4000-8000-000000000002', 'RLS Tenant B', 'ecommerce'),
             ('10000000-0000-4000-8000-000000000010', 'Ingestion Tenant', 'ecommerce'),
             ('10000000-0000-4000-8000-000000000011', 'Identity Tenant', 'ecommerce'),
-            ('10000000-0000-4000-8000-000000000012', 'DPDP Tenant', 'ecommerce')
+            ('10000000-0000-4000-8000-000000000012', 'DPDP Tenant', 'ecommerce'),
+            ('20000000-0000-4000-8000-000000000001', 'Synthetic Phase 2 Tenant A', 'ecommerce'),
+            ('20000000-0000-4000-8000-000000000002', 'Synthetic Phase 2 Tenant B', 'ecommerce')
           ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name;
           SQL
+
+      - name: Install ML worker dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r apps/ml-worker/requirements.txt
+
+      - name: Generate deterministic synthetic multi-channel dataset as app_user
+        run: |
+          python db/seeds/synthetic_ecommerce_seed.py \
+            --tenant-ids "$PHASE2_TENANT_IDS" \
+            --customers-per-tenant 100 \
+            --as-of "$PHASE2_AS_OF"
 
       - name: Validate Docker Compose configuration
         run: |
@@ -111,5 +134,13 @@ jobs:
       - name: Strict TypeScript check
         run: npm run typecheck
 
-      - name: Run live PostgreSQL and LocalStack integration suites
+      - name: Run API integration suites against live PostgreSQL
         run: npm test
+
+      - name: Python static type check (mypy)
+        working-directory: apps/ml-worker
+        run: mypy src
+
+      - name: Run worker unit and live PostgreSQL integration suites
+        working-directory: apps/ml-worker
+        run: pytest -v

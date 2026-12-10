@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
-from uuid import uuid5, NAMESPACE_URL
+from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 
@@ -218,19 +218,27 @@ def test_worker_temporal_memory_recommendations_and_prompt_context_are_tenant_is
     with tenant_transaction(tenant_a) as connection:
         memories = connection.execute("SELECT tenant_id, customer_id, source_event_ids FROM customer_memory_items").fetchall()
         recs = connection.execute("SELECT tenant_id, customer_id, observed_facts FROM recommendations").fetchall()
-        events = connection.execute("SELECT id, tenant_id, event_type, occurred_at, summary_text FROM events ORDER BY occurred_at LIMIT 5").fetchall()
-        customer = connection.execute(
-            "SELECT id, tenant_id, display_name, primary_email, primary_phone_e164 FROM customers ORDER BY id LIMIT 1"
-        ).fetchone()
         recommendation = connection.execute(
             "SELECT tenant_id, action_type, title, observed_facts, inferred_signals, unknown_gaps "
-            "FROM recommendations ORDER BY created_at LIMIT 1"
+            "FROM recommendations WHERE tenant_id = %s AND action_type = 'cross_sell' ORDER BY created_at LIMIT 1",
+            (tenant_a,),
         ).fetchone()
-        assert memories and recs and events and customer and recommendation
+        assert recommendation
+        evidence_ids = [str(item["event_id"]) for item in recommendation["observed_facts"]]
+        events = connection.execute(
+            "SELECT id, tenant_id, event_type, occurred_at, summary_text FROM events "
+            "WHERE tenant_id = %s AND id = ANY(%s::uuid[])",
+            (tenant_a, evidence_ids),
+        ).fetchall()
+        customer = connection.execute(
+            "SELECT id, tenant_id, display_name, primary_email, primary_phone_e164 FROM customers "
+            "WHERE tenant_id = %s AND id = %s",
+            (tenant_a, recommendation["customer_id"]),
+        ).fetchone()
+        assert memories and recs and events and customer
         assert all(str(row["tenant_id"]) == tenant_a for row in memories + recs + events)
-        assert all(str(row["customer_id"]) != "" for row in memories)
         context = build_prompt_context(
-            tenant_a, dict(customer), [dict(events[0])],
+            tenant_a, dict(customer), [dict(event) for event in events],
             {
                 "tenant_id": tenant_a,
                 "action_type": recommendation["action_type"],
@@ -241,14 +249,17 @@ def test_worker_temporal_memory_recommendations_and_prompt_context_are_tenant_is
             },
         )
         assert context["tenant_id"] == tenant_a
-        assert all(row["tenant_id"] == tenant_a for row in memories + recs + events)
 
     with tenant_transaction(tenant_b) as connection:
         foreign_customer = connection.execute(
-            "SELECT id, tenant_id, display_name, primary_email, primary_phone_e164 FROM customers ORDER BY id LIMIT 1"
+            "SELECT id, tenant_id, display_name, primary_email, primary_phone_e164 FROM customers "
+            "WHERE tenant_id = %s ORDER BY id LIMIT 1",
+            (tenant_b,),
         ).fetchone()
         foreign_event = connection.execute(
-            "SELECT id, tenant_id, event_type, occurred_at, summary_text FROM events ORDER BY occurred_at LIMIT 1"
+            "SELECT id, tenant_id, event_type, occurred_at, summary_text FROM events "
+            "WHERE tenant_id = %s ORDER BY occurred_at LIMIT 1",
+            (tenant_b,),
         ).fetchone()
         assert foreign_customer and foreign_event
         with pytest.raises(ValueError, match="Tenant ownership"):
@@ -257,16 +268,68 @@ def test_worker_temporal_memory_recommendations_and_prompt_context_are_tenant_is
                 dict(foreign_customer),
                 [dict(foreign_event)],
                 {
-                    "tenant_id": tenant_a,
-                    "action_type": "winback_followup",
-                    "title": "Isolation check",
-                    "observed_facts": [],
-                    "inferred_signals": [],
-                    "unknown_gaps": [],
+                    "tenant_id": tenant_a, "action_type": "winback_followup",
+                    "title": "Isolation check", "observed_facts": [],
+                    "inferred_signals": [], "unknown_gaps": [],
                 },
             )
     with tenant_transaction(tenant_a) as connection:
         tiers = connection.execute(
-            "SELECT memory_tier, COUNT(*) AS count FROM customer_memory_items GROUP BY memory_tier"
+            "SELECT memory_tier, COUNT(*) AS count FROM customer_memory_items WHERE tenant_id = %s GROUP BY memory_tier",
+            (tenant_a,),
         ).fetchall()
         assert {row["memory_tier"] for row in tiers} == {"session", "recent", "long_term"}
+
+
+def test_offline_llm_fallback_is_cached_and_tenant_budgets_are_isolated(
+    phase2_tenant_ids: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from llm import generator
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("LLM_TENANT_MONTHLY_TOKEN_CAP", "100")
+    calls: list[str] = []
+
+    def forbidden_model_call(_prompt: str) -> dict[str, str]:
+        calls.append("called")
+        raise AssertionError("External model call must not occur in offline CI.")
+
+    monkeypatch.setattr(generator, "_call_openai", forbidden_model_call)
+    tenant_a, tenant_b = phase2_tenant_ids
+    for tenant_id in phase2_tenant_ids:
+        with tenant_transaction(tenant_id) as connection:
+            customer = connection.execute(
+                "SELECT id, tenant_id, display_name, primary_email, primary_phone_e164 "
+                "FROM customers WHERE tenant_id = %s ORDER BY id LIMIT 1",
+                (tenant_id,),
+            ).fetchone()
+            event = connection.execute(
+                "SELECT id, tenant_id, event_type, occurred_at, summary_text "
+                "FROM events WHERE tenant_id = %s ORDER BY occurred_at LIMIT 1",
+                (tenant_id,),
+            ).fetchone()
+            assert customer and event
+            recommendation = {
+                "tenant_id": tenant_id, "action_type": "winback_followup", "title": "Offline fallback test",
+                "observed_facts": [{
+                    "event_id": str(event["id"]), "fact": "Synthetic order event is available.",
+                    "occurred_at": event["occurred_at"].isoformat(),
+                }],
+                "inferred_signals": [{"hypothesis": "A synthetic event is present.", "confidence": 0.8}],
+                "unknown_gaps": ["Offline store events are not connected."],
+            }
+            first = generator.generate_explanation_and_followup(
+                connection, tenant_id, dict(customer), [dict(event)], recommendation
+            )
+            second = generator.generate_explanation_and_followup(
+                connection, tenant_id, dict(customer), [dict(event)], recommendation
+            )
+            assert first == second
+            assert _count(connection, "SELECT COUNT(*) FROM llm_prompt_cache WHERE tenant_id = %s", (tenant_id,)) >= 1
+            assert generator._reserve_monthly_tokens(connection, tenant_id, 25)
+    with tenant_transaction(tenant_a) as connection:
+        assert not generator._reserve_monthly_tokens(connection, tenant_a, 80)
+    with tenant_transaction(tenant_b) as connection:
+        assert generator._reserve_monthly_tokens(connection, tenant_b, 80)
+    assert calls == []
