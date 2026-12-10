@@ -1,6 +1,4 @@
 @import "@fontsource-variable/inter";
-@import "geist/font/sans.css";
-@import "geist/font/mono.css";
 @import "../styles/tokens.css";
 
 * { box-sizing: border-box; }
