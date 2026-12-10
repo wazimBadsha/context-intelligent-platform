@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "../../lib/api";
 import type { OverviewSummary } from "../../lib/types";
 import { useWorkspace } from "../workspace-shell";
-import { Badge, ErrorState, formatNumber, formatPercent, LoadingState, PageHeading, Panel } from "../ui";
+import { Badge, EmptyState, ErrorState, formatNumber, formatPercent, LoadingState, PageHeading, Panel } from "../ui";
 
 export function OverviewScreen() {
   const { ready, revision } = useWorkspace();
@@ -29,6 +29,9 @@ export function OverviewScreen() {
         actions={<button className="button secondary" onClick={() => void load()}>Refresh</button>}
       />
       {loading && !summary ? <LoadingState /> : error ? <ErrorState message={error} retry={() => void load()} /> : null}
+      {!summary && !loading && !error ? (
+        <div className="panel"><EmptyState title="No overview data is available." detail="The tenant has not returned an overview summary yet. Refresh or check the API connection." /></div>
+      ) : null}
       {summary && counts ? (
         <>
           <div className="grid grid-4">
