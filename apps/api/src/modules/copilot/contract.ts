@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020";
+import type { AnySchema } from "ajv";
 import addFormats from "ajv-formats";
 
 const schemaPath = resolve(process.cwd(), "contracts/copilot_run.schema.json");
-const copilotSchema: unknown = JSON.parse(readFileSync(schemaPath, "utf8"));
+const copilotSchema = JSON.parse(readFileSync(schemaPath, "utf8")) as AnySchema;
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 addFormats(ajv);
 const validate = ajv.compile(copilotSchema);
