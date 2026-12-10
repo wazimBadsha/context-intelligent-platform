@@ -100,7 +100,9 @@ def test_recommendations_respect_consent_normal_controls_cooldown_and_stock_null
             """
             SELECT COUNT(*) FROM recommendations r
             JOIN customers c ON c.id = r.customer_id AND c.tenant_id = r.tenant_id
-            WHERE r.tenant_id = %s AND c.metadata->>'scenario' IN ('normal_active_control', 'revoked_consent_control')
+            WHERE r.tenant_id = %s
+              AND c.metadata->>'scenario' IN ('normal_active_control', 'revoked_consent_control')
+              AND r.title <> 'Holdout policy test'
             """,
             (tenant_id,),
         )
@@ -199,7 +201,7 @@ def test_holdout_persists_without_invoking_llm_drafter(
             """
             SELECT c.id AS customer_id, e.id AS event_id
             FROM customers c JOIN events e ON e.tenant_id = c.tenant_id AND e.customer_id = c.id
-            WHERE c.tenant_id = %s AND c.metadata->>'scenario' = 'lapsed_high_value_repeat'
+            WHERE c.tenant_id = %s AND c.metadata->>'scenario' = 'normal_active_control'
             ORDER BY c.id LIMIT 1
             """,
             (tenant_id,),
