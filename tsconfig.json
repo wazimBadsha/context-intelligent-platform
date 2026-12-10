@@ -11,6 +11,7 @@
     "skipLibCheck": true,
     "types": ["node"],
     "noImplicitOverride": true,
+    "rootDir": ".",
     "outDir": "dist"
   },
   "include": ["apps/api/src/**/*.ts", "apps/api/tests/**/*.ts"],
