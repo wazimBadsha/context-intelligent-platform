@@ -128,6 +128,14 @@ def test_recommendations_respect_consent_normal_controls_cooldown_and_stock_null
                 assert fact["event_id"] and fact["occurred_at"]
             for signal in row["inferred_signals"]:
                 assert signal["hypothesis"] and signal["metric_name"] and signal["confidence"] is not None
+        cross_sell = connection.execute(
+            "SELECT customer_id FROM recommendations WHERE tenant_id = %s AND action_type = 'cross_sell' AND status = 'PENDING_REVIEW' LIMIT 1",
+            (tenant_id,),
+        ).fetchone()
+        assert cross_sell
+        assert policy_engine._cooldown_active(
+            connection, tenant_id, str(cross_sell["customer_id"]), "winback_followup"
+        ) is True
         before = _count(connection, "SELECT COUNT(*) FROM recommendations WHERE tenant_id = %s", (tenant_id,))
     from worker import run_tenant
     result = run_tenant(tenant_id, phase2_reference_time)

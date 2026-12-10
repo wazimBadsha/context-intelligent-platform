@@ -120,6 +120,11 @@ test("Copilot validates the eight-state lifecycle, allOf invariants, tenant owne
       payload: { state: "ACTION_PREPARED", recommendation_id: recommendationId }
     });
     assert.equal(prepared.statusCode, 200, prepared.body);
+    const missingApprovalRecommendation = await app.inject({
+      method: "POST", url: "/copilot/runs/" + runId + "/advance", headers: headersA,
+      payload: { state: "APPROVED", recommendation_id: null }
+    });
+    assert.equal(missingApprovalRecommendation.statusCode, 400);
     const approved = await app.inject({
       method: "POST", url: "/copilot/runs/" + runId + "/advance", headers: headersA,
       payload: { state: "APPROVED", recommendation_id: recommendationId }

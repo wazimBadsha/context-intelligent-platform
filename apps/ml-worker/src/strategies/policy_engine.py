@@ -72,29 +72,35 @@ def _cooldown_active(
     action_type: str,
     resource_sku: str | None = None,
 ) -> bool:
-    shared_filter = """
-      AND action_type = %s
-      AND status = ANY(%s::text[])
-      AND created_at >= NOW() - INTERVAL '7 days'
-      AND (%s::text IS NULL OR suggested_action->>'sku' = %s)
-      ORDER BY created_at DESC
-      LIMIT 1
-    """
-    if customer_id is None:
-        sql = (
-            "SELECT id FROM recommendations WHERE tenant_id = %s "
-            "AND customer_id IS NULL " + shared_filter
-        )
-        parameters = (tenant_id, action_type, COOLDOWN_STATUSES, resource_sku, resource_sku)
+    """Prevent any customer outreach for seven days; stock cooldown is per SKU."""
+    if customer_id is not None:
+        row = connection.execute(
+            """
+            SELECT id FROM recommendations
+            WHERE tenant_id = %s
+              AND customer_id = %s::uuid
+              AND status = ANY(%s::text[])
+              AND created_at >= NOW() - INTERVAL '7 days'
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            (tenant_id, customer_id, COOLDOWN_STATUSES),
+        ).fetchone()
     else:
-        sql = (
-            "SELECT id FROM recommendations WHERE tenant_id = %s "
-            "AND customer_id = %s::uuid " + shared_filter
-        )
-        parameters = (
-            tenant_id, customer_id, action_type, COOLDOWN_STATUSES, resource_sku, resource_sku
-        )
-    row = connection.execute(sql, parameters).fetchone()
+        row = connection.execute(
+            """
+            SELECT id FROM recommendations
+            WHERE tenant_id = %s
+              AND customer_id IS NULL
+              AND action_type = 'stock_check'
+              AND status = ANY(%s::text[])
+              AND created_at >= NOW() - INTERVAL '7 days'
+              AND suggested_action->>'sku' = %s
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            (tenant_id, COOLDOWN_STATUSES, resource_sku),
+        ).fetchone()
     return row is not None
 
 def _customer_record(
