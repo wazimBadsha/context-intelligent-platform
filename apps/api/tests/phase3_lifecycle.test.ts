@@ -268,7 +268,7 @@ test("approval state machine validates contract, expires stale items, advances C
     await withTenantTransaction(context.appPool, tenantId, async (client) => {
       const statuses = await client.query<{ id: string; status: string }>(
         "SELECT id, status FROM recommendations WHERE tenant_id = $1 AND id = ANY($2::uuid[])",
-        [[expired.recommendationId, rejected.recommendationId, approved.recommendationId]]
+        [tenantId, [expired.recommendationId, rejected.recommendationId, approved.recommendationId]]
       );
       const byId = new Map(statuses.rows.map((row) => [row.id, row.status]));
       assert.equal(byId.get(expired.recommendationId), "EXPIRED");
