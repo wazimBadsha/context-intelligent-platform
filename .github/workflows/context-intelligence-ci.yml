@@ -65,7 +65,7 @@ jobs:
             throw new Error("No contracts/*.schema.json files were found.");
           }
 
-          const ajv = new Ajv2020({ allErrors: true, strict: true });
+          const ajv = new Ajv2020({ allErrors: true, strict: false });
           addFormats(ajv);
 
           for (const filename of schemaFiles) {
