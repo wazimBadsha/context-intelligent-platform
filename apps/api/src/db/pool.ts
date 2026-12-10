@@ -1,4 +1,5 @@
-import { Pool } from "pg";
+import pg from "pg";
+import type { Pool } from "pg";
 
 export function createAppPool(
   connectionString: string | undefined = process.env.APP_DATABASE_URL
@@ -7,7 +8,7 @@ export function createAppPool(
     throw new Error("APP_DATABASE_URL is required; the API must never use an administrative database URL.");
   }
 
-  return new Pool({
+  return new pg.Pool({
     connectionString,
     max: 10,
     idleTimeoutMillis: 30_000,
@@ -18,9 +19,9 @@ export function createAppPool(
 
 export async function assertAppUserRole(pool: Pool): Promise<void> {
   const result = await pool.query<{ role: string; is_superuser: boolean }>(
-    `SELECT current_user AS role, COALESCE(rolsuper, false) AS is_superuser
+    \`SELECT current_user AS role, COALESCE(rolsuper, false) AS is_superuser
        FROM pg_roles
-      WHERE rolname = current_user`
+      WHERE rolname = current_user\`
   );
   const current = result.rows[0];
 
