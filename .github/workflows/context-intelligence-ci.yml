@@ -1,4 +1,4 @@
-name: Context Intelligence Phase 2 Validation Gate
+name: Context Intelligence Full-Stack Validation Gate
 
 on:
   pull_request:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   phase2-validation-gate:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -37,6 +37,11 @@ jobs:
       AWS_SECRET_ACCESS_KEY: test
       PHASE2_TENANT_IDS: 20000000-0000-4000-8000-000000000001,20000000-0000-4000-8000-000000000002
       PHASE2_AS_OF: 2026-12-10T00:00:00Z
+      DEMO_MODE: "true"
+      DEMO_TENANT_A_ID: 20000000-0000-4000-8000-000000000001
+      DEMO_TENANT_B_ID: 20000000-0000-4000-8000-000000000002
+      DEMO_ACTOR_ID: demo-owner
+      API_BASE_URL: http://127.0.0.1:3000
 
     steps:
       - uses: actions/checkout@v4
@@ -129,7 +134,7 @@ jobs:
           APP_USER_PASSWORD: ci-app-user-password
         run: sh db/init/00-create-app-user.sh
 
-      - name: Apply Phase 0, Phase 1 and Phase 2 migrations to live PostgreSQL 16
+      - name: Apply all Phase 0–4 migrations to live PostgreSQL 16
         env:
           ADMIN_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/context_intelligence
         run: |
@@ -138,6 +143,7 @@ jobs:
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/003_phase1_governance.sql
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/004_phase2_intelligence.sql
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/005_phase3_action_gateway.sql
+          psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/006_phase4_workspace.sql
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT version();"
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT extversion FROM pg_extension WHERE extname = 'vector';"
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT rolname, rolsuper FROM pg_roles WHERE rolname = 'app_user';"
@@ -215,3 +221,82 @@ jobs:
       - name: Run worker unit and live PostgreSQL integration suites
         working-directory: apps/ml-worker
         run: pytest -v
+      - name: Run the Python intelligence pipeline for both demo tenants
+        working-directory: apps/ml-worker
+        run: python src/worker.py --tenant-ids "$PHASE2_TENANT_IDS"
+
+      - name: Seed deterministic Phase 4 review and identity fixtures as app_user
+        run: python scripts/phase4_e2e_seed.py
+
+      - name: Install web workspace dependencies
+        working-directory: apps/web
+        run: npm install --no-audit --no-fund
+
+      - name: Strict web TypeScript check
+        working-directory: apps/web
+        run: npm run typecheck
+
+      - name: Web ESLint
+        working-directory: apps/web
+        run: npm run lint
+
+      - name: Web UI component and contract-boundary tests
+        working-directory: apps/web
+        run: npm test
+
+      - name: Production Next.js build
+        working-directory: apps/web
+        run: npm run build
+
+      - name: Verify JWT secret is absent from browser bundles
+        working-directory: apps/web
+        run: |
+          if grep -R -F -- "$JWT_SECRET" .next/static; then
+            echo "JWT_SECRET was found in a public browser asset."
+            exit 1
+          fi
+          echo "Verified: JWT_SECRET is not present in public browser assets."
+
+      - name: Validate local bootstrap and Phase 4 fixture syntax
+        run: |
+          bash -n scripts/demo_bootstrap.sh
+          python -m py_compile scripts/phase4_e2e_seed.py
+
+      - name: Install Playwright Chromium
+        working-directory: apps/web
+        run: npx playwright install chromium
+
+      - name: Start API against live PostgreSQL as app_user
+        run: |
+          nohup env PORT=3000 npm start > /tmp/context-intelligence-api.log 2>&1 < /dev/null &
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/healthz >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          cat /tmp/context-intelligence-api.log
+          exit 1
+
+      - name: Start Next.js workspace with server-only demo session
+        working-directory: apps/web
+        env:
+          DEMO_MODE: "true"
+          JWT_SECRET: ci-tenant-jwt-secret-at-least-32-bytes-long
+          DEMO_TENANT_A_ID: 20000000-0000-4000-8000-000000000001
+          DEMO_TENANT_B_ID: 20000000-0000-4000-8000-000000000002
+          DEMO_ACTOR_ID: demo-owner
+          API_BASE_URL: http://127.0.0.1:3000
+        run: |
+          nohup npm run start > /tmp/context-intelligence-web.log 2>&1 < /dev/null &
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3001/overview >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          cat /tmp/context-intelligence-web.log
+          exit 1
+
+      - name: Full-stack browser E2E against PostgreSQL 16 + pgvector + app_user
+        working-directory: apps/web
+        env:
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3001
+        run: npm run e2e
+

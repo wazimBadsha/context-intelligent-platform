@@ -101,6 +101,34 @@ test("Copilot validates the eight-state lifecycle, allOf invariants, tenant owne
     });
     assert.equal(evidenceReady.statusCode, 200, evidenceReady.body);
 
+    const investigationRun = await app.inject({
+      method: "POST", url: "/copilot/runs", headers: headersA,
+      payload: { query_text: "Tenant A evidence" }
+    });
+    assert.equal(investigationRun.statusCode, 201, investigationRun.body);
+    const investigationId = investigationRun.json<{ id: string }>().id;
+    const investigationStart = await app.inject({
+      method: "POST", url: "/copilot/runs/" + investigationId + "/advance", headers: headersA,
+      payload: { state: "INVESTIGATING" }
+    });
+    assert.equal(investigationStart.statusCode, 200, investigationStart.body);
+    const investigationEvidence = await app.inject({
+      method: "POST", url: "/copilot/runs/" + investigationId + "/investigate", headers: headersA
+    });
+    assert.equal(investigationEvidence.statusCode, 200, investigationEvidence.body);
+    const investigatedRun = investigationEvidence.json<{
+      id: string;
+      state: string;
+      observed_facts: Array<{ event_id: string }>;
+    }>();
+    assert.equal(investigatedRun.state, "EVIDENCE_READY");
+    assert.ok(investigatedRun.observed_facts.some((fact) => fact.event_id === tenantAEventId));
+    const investigatedDetail = await app.inject({
+      method: "GET", url: "/copilot/runs/" + investigationId, headers: headersA
+    });
+    assert.equal(investigatedDetail.statusCode, 200);
+    assert.equal(investigatedDetail.json<{ id: string }>().id, investigationId);
+
     const recommendationId = randomUUID();
     await withTenantTransaction(context.appPool, tenantA, async (client) => {
       await client.query(

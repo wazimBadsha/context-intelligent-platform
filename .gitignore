@@ -11,3 +11,6 @@ __pycache__/
 .mypy_cache/
 .mlflow/
 *.py[cod]
+.local/
+apps/web/test-results/
+apps/web/playwright-report/

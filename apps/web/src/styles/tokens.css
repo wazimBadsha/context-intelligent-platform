@@ -1,0 +1,42 @@
+:root {
+  /* Typography */
+  --ci-font-sans: "Inter Variable", "Inter", var(--font-geist-sans, "Geist Sans"), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --ci-font-mono: var(--font-geist-mono, "Geist Mono"), "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Calm Navy & Light Precision Palette */
+  --ci-bg-canvas: #f8fafc;
+  --ci-bg-surface: #ffffff;
+  --ci-bg-subtle: #f1f5f9;
+  --ci-bg-navy: #0f172a;
+  --ci-bg-navy-elevated: #1e293b;
+
+  --ci-text-primary: #0f172a;
+  --ci-text-secondary: #475569;
+  --ci-text-muted: #64748b;
+  --ci-text-on-navy: #f8fafc;
+
+  --ci-border-subtle: #e2e8f0;
+  --ci-border-strong: #cbd5e1;
+
+  /* Brand & Semantic Status Tokens */
+  --ci-accent-primary: #1d4ed8;
+  --ci-accent-hover: #1e40af;
+
+  /* Epistemic Separation Tokens (Observed vs Inferred vs Unknown) */
+  --ci-observed-bg: #ecfdf5;
+  --ci-observed-text: #065f46;
+  --ci-inferred-bg: #eff6ff;
+  --ci-inferred-text: #1e40af;
+  --ci-unknown-bg: #fffbeb;
+  --ci-unknown-text: #92400e;
+
+  /* Risk & Approval States */
+  --ci-danger-bg: #fef2f2;
+  --ci-danger-text: #991b1b;
+
+  /* Geometry & Elevation */
+  --ci-radius-sm: 6px;
+  --ci-radius-md: 10px;
+  --ci-radius-lg: 14px;
+  --ci-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.08);
+}

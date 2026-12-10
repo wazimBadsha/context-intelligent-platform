@@ -204,6 +204,101 @@ export async function advanceCopilotRun(
   });
 }
 
+export async function investigateCopilotRun(
+  pool: Pool,
+  tenantId: string,
+  actorId: string,
+  runId: string
+): Promise<CopilotRow> {
+  return withTenantTransaction(pool, tenantId, async (client) => {
+    const current = await fetchRun(client, tenantId, runId);
+    if (!ALLOWED_TRANSITIONS[current.state].includes("EVIDENCE_READY") &&
+        !ALLOWED_TRANSITIONS[current.state].includes("LOW_CONFIDENCE")) {
+      throw new InvalidCopilotTransitionError("Only an INVESTIGATING run can search for supporting events.");
+    }
+
+    const stopWords = new Set([
+      "the", "and", "for", "with", "from", "that", "this", "what", "when",
+      "where", "which", "who", "why", "how", "about", "look", "into", "review"
+    ]);
+    const terms = [...new Set(
+      current.query_text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []
+    )].filter((term) => !stopWords.has(term)).slice(0, 8);
+
+    let facts: CopilotRunContract["observed_facts"] = [];
+    let nextState: CopilotState = "LOW_CONFIDENCE";
+    let gaps: string[] = [];
+
+    if (terms.length === 0) {
+      gaps = ["Add a specific order, delivery, complaint or customer detail so the event search can be narrowed."];
+    } else {
+      const clauses = terms.map((_, index) =>
+        "(event_type ILIKE $" + (index + 3) + " OR COALESCE(summary_text, '') ILIKE $" +
+        (index + 3) + " OR payload::text ILIKE $" + (index + 3) + ")"
+      );
+      const values: Array<string | null> = [tenantId, current.customer_id, ...terms.map((term) => "%" + term + "%")];
+      const matched = await client.query<{
+        id: string;
+        event_type: string;
+        occurred_at: Date;
+        summary_text: string | null;
+      }>(
+        "SELECT id, event_type, occurred_at, summary_text FROM events " +
+        "WHERE tenant_id = $1 AND ($2::uuid IS NULL OR customer_id = $2) " +
+        "AND (" + clauses.join(" OR ") + ") " +
+        "ORDER BY occurred_at DESC, id DESC LIMIT 8",
+        values
+      );
+      if (matched.rows.length > 0) {
+        facts = matched.rows.map((event) => ({
+          event_id: String(event.id),
+          fact: event.summary_text || ("A " + event.event_type.replaceAll("_", " ") + " event was recorded."),
+          occurred_at: new Date(event.occurred_at).toISOString()
+        }));
+        nextState = "EVIDENCE_READY";
+        gaps = [
+          "Text matching only searches connected event descriptions and payloads.",
+          "Offline activity and unconnected channels may not be represented."
+        ];
+      } else {
+        gaps = [
+          "No connected event matched the specific terms in this question.",
+          "Try a customer detail, order reference or another operational phrase."
+        ];
+      }
+    }
+
+    const next: CopilotRunContract = {
+      tenant_id: current.tenant_id,
+      customer_id: current.customer_id,
+      initiated_by: current.initiated_by,
+      query_text: current.query_text,
+      state: nextState,
+      clarification_prompt: null,
+      observed_facts: facts,
+      inferred_signals: [],
+      unknown_gaps: gaps,
+      confidence: null,
+      recommendation_id: current.recommendation_id,
+      error_detail: null
+    };
+    assertContract(next);
+    await assertTenantEvidence(client, tenantId, next.observed_facts);
+    await client.query(
+      "UPDATE copilot_runs SET state = $1, clarification_prompt = NULL, observed_facts = $2::jsonb, " +
+      "inferred_signals = '[]'::jsonb, unknown_gaps = $3::jsonb, confidence = NULL, " +
+      "error_detail = NULL, updated_at = NOW() WHERE tenant_id = $4 AND id = $5",
+      [next.state, JSON.stringify(next.observed_facts), JSON.stringify(next.unknown_gaps), tenantId, runId]
+    );
+    await client.query(
+      "INSERT INTO audit_logs (tenant_id, actor_id, action, target_type, target_id, metadata) " +
+      "VALUES ($1, $2, 'COPILOT_RUN_INVESTIGATED', 'copilot_run', $3, $4::jsonb)",
+      [tenantId, actorId, runId, JSON.stringify({ state: next.state, matched_events: facts.length, search_mode: "tenant_scoped_text_match" })]
+    );
+    return { ...next, id: runId };
+  });
+}
+
 export async function clarifyCopilotRun(
   pool: Pool,
   tenantId: string,
