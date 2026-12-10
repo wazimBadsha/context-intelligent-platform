@@ -37,8 +37,8 @@ Additional mandatory controls: forced PostgreSQL RLS using non-superuser `app_us
 | 0 | Repo scaffold, PostgreSQL 16 + pgvector 0.8+, Redis, LocalStack S3/SQS, CI, base migrations | **COMPLETE — RUNTIME VALIDATED** | Live PostgreSQL 16.16 + pgvector 1.0.0; migrations 001–003; non-superuser `app_user`; S3 upload archive; Compose configuration; CI run #14 green |
 | 1 | Contracts, messy CSV ingestion/quarantine, identity resolution, DPDP consent/erasure, tenant isolation | **COMPLETE — VALIDATION GATE PASSED** | Six live integration tests passed: forced RLS, HNSW vector isolation, fail-closed context, CSV/XLSX idempotency/quarantine, identity provenance, DPDP audit/erasure, and JWT tenant-claim enforcement |
 | 2 | Three-tier temporal memory, feature generation, strategy routing, evidence/policy engine, PII-safe LLM, 8-state Copilot | **COMPLETE — CI VERIFIED** | CI #56 green: 36/36 Python tests, 7/7 TypeScript integration tests, MyPy clean (18 files), strict TypeScript pass, and all three Draft 2020-12 contract schemas valid against live PostgreSQL 16.16 + pgvector 1.0.0 as `app_user` |
-| 3 | Approval state machine, idempotent Action Gateway, holdout-aware outcome measurement | NOT STARTED | Unauthorized/expired/revoked/holdout dispatch rejection, approved idempotent dispatch, attribution tests |
-| 4 | Six-screen Next.js workspace and synthetic multi-channel e-commerce demo | NOT STARTED | E2E coverage for Overview, Intelligence, Customers, Context Explorer, Copilot, Connections |
+| 3 | Approval state machine, idempotent Action Gateway, holdout-aware outcome measurement | **COMPLETE — VALIDATION GATE PASSED** | CI #69 green on final implementation head; 4/4 contracts, 12/12 live PostgreSQL API tests, 37/37 Python tests, MyPy clean, strict TypeScript pass; all Phase 3 authorization, dispatch, attribution, RLS and erasure cases passed |
+| 4 | Six-screen Next.js workspace and synthetic multi-channel e-commerce demo | **NOT STARTED — OUT OF SCOPE FOR PR #9** | E2E coverage for Overview, Intelligence, Customers, Context Explorer, Copilot, Connections |
 
 ## Phase 0 + Phase 1 implementation files
 
@@ -69,15 +69,29 @@ Additional mandatory controls: forced PostgreSQL RLS using non-superuser `app_us
 | `apps/api/tests/copilot_lifecycle.test.ts` | Copilot state-machine integration coverage | Passed in CI against live PostgreSQL 16 + pgvector |
 | `apps/ml-worker/tests/` | Phase 2 integration, privacy, strategy-router and temporal-memory coverage | 36 tests passed, 0 failed |
 
+## Phase 3 implementation files
+
+| File / area | Purpose | Current verification |
+|---|---|---|
+| `contracts/action_approval.schema.json` | Human approval decisions and Draft 2020-12 `allOf` invariants for edited approval and rejection reason | Validated by fast JSON/AJV and Python Draft 2020-12 CI gates; all 4 contract schemas pass |
+| `db/migrations/005_phase3_action_gateway.sql` | Adds/backfills `action_outcomes.channel` and `executed_at`; permits `MOCK_SENT`; outcome measurement fields; tenant-composite references and attribution indexes | Applied successfully against live PostgreSQL 16.16 with pgvector 1.0.0 |
+| `apps/api/src/modules/recommendations/` | Tenant-scoped actionable review queue and detailed evidence inspection; expires stale pending items; excludes holdouts | Live queue/inspection tests passed; expired and holdout records absent from review queue |
+| `apps/api/src/modules/approvals/` | Contract-validated approval state machine for APPROVED, EDITED_AND_APPROVED and REJECTED; reviewer identity binding; Copilot advancement; immutable audit | Live approval suite passed; verifies malformed payloads, reviewer mismatch, expiry, prior decisions, holdout, `ACTION_PREPARED` → `APPROVED`, and `APPROVAL_DECIDED` audit |
+| `apps/api/src/modules/actions/` | Approval-gated mocked dispatch; customer-row lock and consent re-check; tenant-scoped PII re-hydration; idempotent replay; 14-day measurement and intervention/control summary | Live tests passed for consent revocation after approval, PII hydration, idempotent replay/key collision, `stock_check` internal task, 14-day outcomes and incremental lift |
+| `apps/api/tests/phase3_lifecycle.test.ts` | Live PostgreSQL approval, dispatch, outcome, tenant-isolation and post-dispatch erasure integration tests | **12 API integration tests passed, 0 failed** across the Phase 3 suite and existing API suites |
+| `apps/ml-worker/tests/test_phase3_cooldown.py` | Rejected recommendations remain inside seven-day customer/action cooldown | Passed against live PostgreSQL as `app_user`; existing worker policy cooldown includes REJECTED |
+| `.github/workflows/context-intelligence-ci.yml` | Adds migration 005, Phase 3 tenant fixtures, 4-schema validation and live API/Python gates | [CI run #69](https://github.com/wazimBadSha/context-intelligent-platform/actions/runs/48496312151): **SUCCESS** |
+
 ## Mandatory acceptance scenarios
 
 1. **Tenant isolation:** Tenant A cannot read Tenant B across tenant-owned tables and HNSW cosine-similarity results. Unset tenant context fails closed. API tenant scope is sourced from a verified HS256 JWT claim; unsigned requests and attempts to override the claim with `x-tenant-id` are rejected. Tests run as `app_user`, not a superuser or table owner. Worker/LLM prompt-context isolation is verified by the Phase 2 worker integration test `test_worker_temporal_memory_recommendations_and_prompt_context_are_tenant_isolated`.
 2. **Messy CSV:** 10 valid rows ingest, 2 duplicates remain idempotent, 3 malformed rows enter `ingestion_quarantine` with actionable row-level errors.
 3. **Identity resolution:** normalized exact email/phone identifiers link deterministically; ambiguous name-only matches remain `PROPOSED`.
 4. **Strategy and temporal decay:** cold-start and mature tenants route per plan; high-risk and deterministic triggers remain on rules; LightGBM requires both maturity thresholds; temporal weight halves at the configured half-life. These routing and decay cases passed in Phase 2 CI.
-5. **Holdouts and dispatch boundary:** Phase 2 verifies deterministic holdout assignment, persistent holdout suppression and no LLM drafting for holdouts. Dispatch rejection/idempotency remains a Phase 3 gate and is not started in this review.
+5. **Holdouts and dispatch boundary:** Phase 2 holdouts remain excluded from the approval queue and can never reach dispatch. Phase 3 records them as `HOLDOUT_CONTROL` / `HOLDOUT_SKIPPED`; the 14-day intervention and control cohorts are summarized separately and incremental conversion lift is calculated as intervention rate minus control rate.
 6. **Evidence, privacy and Copilot:** exact event IDs are present in evidence; observed/inferred/unknown remain separate; PII redaction and anti-profiling tests pass; all eight Copilot states and transitions are tested.
-7. **DPDP and audit:** revoked consent blocks outreach; erasure scrubs dependent PII and appends audit; application role cannot UPDATE or DELETE audit rows.
+7. **DPDP and audit:** revoked consent blocks outreach; erasure scrubs customer, identity, event, recommendation and dispatched outcome PII; approvals, blocked attempts and dispatches are audited; application role cannot UPDATE or DELETE audit rows.
+8. **Phase 3 dispatch security:** only unexpired `APPROVED` / `EDITED_AND_APPROVED` recommendations can dispatch; the gateway rechecks consent while the customer row is locked; tenant-scoped hydrated recipient details never come from caller-provided PII; idempotent replay creates no duplicate outcome/send; customer-less stock checks dispatch only as `internal_task`.
 
 ## Phase 0 runtime and Phase 1 validation evidence
 
@@ -102,6 +116,19 @@ Additional mandatory controls: forced PostgreSQL RLS using non-superuser `app_us
 - The 36 Python tests also include PII redaction and anti-profiling, strategy routing/maturity thresholds, and temporal-decay boundary tests. Additional regression cases cover formatted Indian mobile numbers.
 - Synthetic test data was generated for two isolated ecommerce tenants (100 customers per tenant) by the CI seed script while connected as `app_user`.
 
+## Phase 3 runtime and integration evidence
+
+- Final implementation CI run [#69](https://github.com/wazimBadSha/context-intelligent-platform/actions/runs/48496312151): **SUCCESS** on commit `1f6397dadfb91c83b956b195984277ef8ba13960`; every workflow step passed.
+- Live database: PostgreSQL **16.16**, pgvector **1.0.0**; `app_user` verified as a non-superuser. Migrations 001–005 applied successfully; LocalStack S3 initialized; isolated Phase 3 tenant fixtures provisioned.
+- Contract validation: fast JSON parsing + AJV Draft 2020-12 and the independent Python validator passed **4/4** schemas (`canonical_event`, `recommendation`, `action_approval`, `copilot_run`).
+- Strict TypeScript: **PASS**. Live PostgreSQL API integration suite: **12/12 passed, 0 failed**.
+- MyPy: **PASS — no issues in 18 source files**. Python worker/unit/live integration suite: **37 passed, 0 failed**; includes rejected-recommendation cooldown regression.
+- Approval coverage: schema `allOf` rejection tests; authenticated reviewer binding; APPROVED / EDITED_AND_APPROVED / REJECTED persistence; 409 for expired, already-decided and holdout items; queue excludes holdouts; prepared Copilot run advances to APPROVED; append-only `APPROVAL_DECIDED` audit.
+- Action Gateway coverage: pending/rejected/expired/holdout actions are blocked; post-approval consent revocation blocks dispatch and is audited; edited action overlays suggested action; email/WhatsApp recipient and `[CUSTOMER_1]` details are re-hydrated in the tenant transaction; `MOCK_SENT` outcome and `ACTION_DISPATCHED` audit persist; duplicate dispatch is replayed safely; idempotency-key collision is rejected; `stock_check` with `customer_id = NULL` uses `internal_task`.
+- Attribution coverage: holdouts are recorded with `HOLDOUT_CONTROL` / `HOLDOUT_SKIPPED`; closed 14-day windows classify conversions, replies, negative events and no-response; intervention and control metrics/revenue are separated and incremental conversion lift is verified.
+- Tenant isolation: Tenant A cannot inspect, approve, execute, create/read outcomes or read Tenant B attribution; worker cooldown uses live PostgreSQL under `app_user`.
+- DPDP: PII hydrated into `action_outcomes.dispatched_payload` is scrubbed after customer erasure, alongside customers, identity links, events and recommendations.
+
 ## Migration and CI evidence
 
 - 2026-12-10: Migration PR [#1](https://github.com/wazimBadsha/context-intelligent-platform/pull/1) merged into `main`.
@@ -120,4 +147,4 @@ The misplaced project files and temporary workflow were removed from `airtag-net
 
 ## Next action
 
-Phase 0 Runtime Validation, Phase 1 Governance, and Phase 2 Intelligence/Copilot are complete for the validated scope. **Do not start Phase 3 in this iteration.** Phase 3 remains NOT STARTED and still requires the approval state machine, idempotent Action Gateway, dispatch safety and holdout-aware outcome measurement. Open the Phase 2 review PR using the verified CI #55 evidence; keep it open for review and do not merge it.
+Phase 0 through Phase 3 validation gates are complete for the requested scope. Phase 3 is submitted for review in its own pull request; **do not merge the Phase 3 PR and do not start Phase 4 (Next.js UI) in this iteration.**

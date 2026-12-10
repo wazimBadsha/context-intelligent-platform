@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ActionApproval",
+  "type": "object",
+  "required": ["recommendation_id", "reviewer_id", "decision"],
+  "properties": {
+    "recommendation_id": { "type": "string", "format": "uuid" },
+    "reviewer_id": { "type": "string", "minLength": 1 },
+    "decision": {
+      "type": "string",
+      "enum": ["APPROVED", "EDITED_AND_APPROVED", "REJECTED"]
+    },
+    "edited_action": {
+      "type": ["object", "null"],
+      "properties": {
+        "channel": { "type": "string", "enum": ["whatsapp", "email", "internal_task"] },
+        "recipient": { "type": "string" },
+        "subject": { "type": ["string", "null"] },
+        "draft_message": { "type": "string", "minLength": 1 }
+      }
+    },
+    "rejection_reason": { "type": ["string", "null"], "maxLength": 500 }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "decision": { "const": "EDITED_AND_APPROVED" } }
+      },
+      "then": {
+        "required": ["edited_action"],
+        "properties": { "edited_action": { "type": "object" } }
+      }
+    },
+    {
+      "if": {
+        "properties": { "decision": { "const": "REJECTED" } }
+      },
+      "then": {
+        "required": ["rejection_reason"],
+        "properties": {
+          "rejection_reason": { "type": "string", "minLength": 3 }
+        }
+      }
+    }
+  ]
+}
