@@ -247,6 +247,20 @@ jobs:
         working-directory: apps/web
         run: npm run build
 
+      - name: Verify JWT secret is absent from browser bundles
+        working-directory: apps/web
+        run: |
+          if grep -R -F -- "$JWT_SECRET" .next/static; then
+            echo "JWT_SECRET was found in a public browser asset."
+            exit 1
+          fi
+          echo "Verified: JWT_SECRET is not present in public browser assets."
+
+      - name: Validate local bootstrap and Phase 4 fixture syntax
+        run: |
+          bash -n scripts/demo_bootstrap.sh
+          python -m py_compile scripts/phase4_e2e_seed.py
+
       - name: Install Playwright Chromium
         working-directory: apps/web
         run: npx playwright install --with-deps chromium
