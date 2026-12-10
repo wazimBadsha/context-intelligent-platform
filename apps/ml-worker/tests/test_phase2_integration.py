@@ -227,6 +227,21 @@ def test_holdout_persists_without_invoking_llm_drafter(
             (tenant_id, customer_id),
         ).fetchone()
         assert stored and stored["is_holdout"] is True and stored["status"] == "HOLDOUT_SUPPRESSED"
+        control = connection.execute(
+            """
+            SELECT attribution_type, delivery_status, outcome_status
+            FROM action_outcomes
+            WHERE tenant_id = %s AND recommendation_id = (
+                SELECT id FROM recommendations
+                WHERE tenant_id = %s AND customer_id = %s AND title = 'Holdout policy test'
+            )
+            """,
+            (tenant_id, tenant_id, customer_id),
+        ).fetchone()
+        assert control
+        assert control["attribution_type"] == "HOLDOUT_CONTROL"
+        assert control["delivery_status"] == "HOLDOUT_SKIPPED"
+        assert control["outcome_status"] == "PENDING"
 
 
 def test_worker_temporal_memory_recommendations_and_prompt_context_are_tenant_isolated(

@@ -218,13 +218,14 @@ def persist_recommendation_candidates(
             raise ValueError(
                 "Recommendation schema validation failed: " + "; ".join(error.message for error in errors)
             )
-        connection.execute(
+        persisted = connection.execute(
             """
             INSERT INTO recommendations
               (tenant_id, customer_id, action_type, strategy_used, priority_score, confidence,
                title, explanation, observed_facts, inferred_signals, unknown_gaps,
                uncertainty_notes, evidence_refs, suggested_action, is_holdout, status)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING id
             """,
             (
                 tenant_id, customer_id, action_type, selected_strategy,
@@ -234,7 +235,21 @@ def persist_recommendation_candidates(
                 recommendation["uncertainty_notes"], Jsonb(evidence_refs),
                 Jsonb(recommendation["suggested_action"]), is_holdout, status,
             ),
-        )
+        ).fetchone()
+        if not persisted:
+            raise RuntimeError("Recommendation insert did not return an ID.")
+        if is_holdout:
+            recommendation_id = str(persisted["id"])
+            connection.execute(
+                """
+                INSERT INTO action_outcomes
+                  (tenant_id, recommendation_id, idempotency_key, attribution_type,
+                   delivery_status, outcome_status, measured_at)
+                VALUES (%s, %s, %s, 'HOLDOUT_CONTROL', 'HOLDOUT_SKIPPED', 'PENDING', NOW())
+                ON CONFLICT (tenant_id, recommendation_id) DO NOTHING
+                """,
+                (tenant_id, recommendation_id, "holdout:" + recommendation_id),
+            )
         summary["created"] += 1
     return summary
 
