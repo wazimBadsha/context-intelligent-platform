@@ -513,8 +513,8 @@ test("14-day attribution separates interventions from holdout controls and calcu
       );
       assert.equal(controls.rowCount, 2);
       assert.ok(controls.rows.every((row) => row.delivery_status === "HOLDOUT_SKIPPED"));
-      assert.ok(controls.some((row) => row.outcome_status === "CONVERTED"));
-      assert.ok(controls.some((row) => row.outcome_status === "NO_RESPONSE"));
+      assert.ok(controls.rows.some((row) => row.outcome_status === "CONVERTED"));
+      assert.ok(controls.rows.some((row) => row.outcome_status === "NO_RESPONSE"));
       const forbidden = await client.query(
         "SELECT id FROM action_outcomes WHERE tenant_id = $1 AND attribution_type = 'HOLDOUT_CONTROL' " +
         "AND delivery_status IN ('MOCK_SENT', 'SENT')",
