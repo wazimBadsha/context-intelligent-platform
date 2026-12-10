@@ -28,16 +28,20 @@ async function proxy(request: Request, context: RouteContext): Promise<Response>
     return NextResponse.json({ error: "API_PROXY_CONFIGURATION_INVALID" }, { status: 500 });
   }
 
+  const method = request.method.toUpperCase();
+  const body = method === "GET" || method === "HEAD" ? undefined : await request.arrayBuffer();
+
   const headers = new Headers();
   headers.set("authorization", "Bearer " + token);
+  // Do not forward a JSON content type for body-less POSTs (e.g. the
+  // idempotent Action Gateway execute endpoint). Fastify rejects an empty
+  // JSON body; multipart and JSON payloads keep their original content type.
   const contentType = request.headers.get("content-type");
-  if (contentType) headers.set("content-type", contentType);
+  if (contentType && body && body.byteLength > 0) headers.set("content-type", contentType);
   const idempotencyKey = request.headers.get("idempotency-key");
   if (idempotencyKey) headers.set("idempotency-key", idempotencyKey);
 
   try {
-    const method = request.method.toUpperCase();
-    const body = method === "GET" || method === "HEAD" ? undefined : await request.arrayBuffer();
     const upstream = await fetch(url, { method, headers, body, cache: "no-store" });
     const responseHeaders = new Headers();
     const upstreamType = upstream.headers.get("content-type");
