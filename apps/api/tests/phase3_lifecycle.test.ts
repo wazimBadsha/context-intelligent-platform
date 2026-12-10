@@ -200,7 +200,7 @@ test("approval state machine validates contract, expires stale items, advances C
       headers: auth(tenantId, "verified-reviewer"),
       payload: {
         recommendation_id: approved.recommendationId,
-        reviewer_id: REVIEWER,
+        reviewer_id: ACTOR,
         decision: "APPROVED"
       }
     });
