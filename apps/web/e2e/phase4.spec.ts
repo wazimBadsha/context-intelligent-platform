@@ -28,31 +28,56 @@ test("CSV ingestion, quarantine, approval, mocked dispatch and tenant isolation"
 
   await page.goto("/intelligence");
   await expect(page.getByRole("heading", { name: "Review the next useful action." })).toBeVisible();
-  const demoRecommendationId = await page.evaluate(async () => {
+  const demoRecommendation = await page.evaluate(async () => {
     const response = await fetch("/api/backend/recommendations?limit=100");
+    if (!response.ok) throw new Error("Recommendation queue returned HTTP " + response.status);
     const result = await response.json() as { items: Array<{ id: string; title: string }> };
-    return result.items.find((item) => item.title === "Phase 4 E2E demo follow-up")?.id ?? null;
+    return result.items.find((item) => item.title.startsWith("Phase 4 E2E demo follow-up")) ?? null;
   });
-  expect(demoRecommendationId).toBeTruthy();
-  const demoRecommendation = page.locator(".list-card").filter({ hasText: "Phase 4 E2E demo follow-up" });
-  const approveButton = demoRecommendation.getByRole("button", { name: "Approve", exact: true });
+  expect(demoRecommendation).toBeTruthy();
+  if (!demoRecommendation) throw new Error("No pending Phase 4 E2E recommendation was returned.");
+  const demoRecommendationId = demoRecommendation.id;
+  const demoRecommendationCard = page.locator(".list-card").filter({ hasText: demoRecommendation.title });
+  const approveButton = demoRecommendationCard.getByRole("button", { name: "Approve", exact: true });
   await expect(approveButton).toBeVisible({ timeout: 30_000 });
   await approveButton.click();
   await expect(page.getByText("Approval recorded. You can now run the mocked action.")).toBeVisible();
-  const dispatchButton = demoRecommendation.getByRole("button", { name: "Dispatch (Mocked Gateway)" });
+
+  const dispatchResponsePromise = page.waitForResponse((response) =>
+    response.url().includes("/api/backend/recommendations/" + demoRecommendationId + "/execute")
+  );
+  const dispatchButton = demoRecommendationCard.getByRole("button", { name: "Dispatch (Mocked Gateway)" });
   await expect(dispatchButton).toBeVisible();
   await dispatchButton.click();
-  await expect(page.getByText("Mocked action recorded successfully.")).toBeVisible();
+  const dispatchResponse = await dispatchResponsePromise;
+  const dispatchPayload = await dispatchResponse.json() as {
+    delivery_status?: string;
+    idempotent_replay?: boolean;
+    error?: string;
+    message?: string;
+    id?: string;
+  };
+  expect(
+    dispatchResponse.ok(),
+    "Mocked dispatch failed: HTTP " + dispatchResponse.status() + " " +
+    JSON.stringify(dispatchPayload)
+  ).toBe(true);
+  expect(dispatchPayload.delivery_status).toBe("MOCK_SENT");
+  await expect(page.getByRole("status")).toContainText(
+    /Mocked action recorded successfully|earlier mocked dispatch was safely reused/
+  );
 
   const replay = await page.evaluate(async (recommendationId) => {
-    if (!recommendationId) throw new Error("The Phase 4 recommendation ID is missing.");
     const key = "phase4-e2e-replay-" + Date.now();
     const execute = async () => {
       const response = await fetch("/api/backend/recommendations/" + recommendationId + "/execute", {
         method: "POST",
         headers: { "idempotency-key": key }
       });
-      return { status: response.status, body: await response.json() as { id?: string; idempotent_replay?: boolean } };
+      return {
+        status: response.status,
+        body: await response.json() as { id?: string; idempotent_replay?: boolean; delivery_status?: string }
+      };
     };
     return { first: await execute(), second: await execute() };
   }, demoRecommendationId);

@@ -18,7 +18,65 @@ TENANT_IDS = [
 ]
 
 
-def seed_tenant(connection: psycopg.Connection[Any], tenant_id: str) -> dict[str, str]:
+def ensure_recommendation(
+    connection: psycopg.Connection[Any],
+    tenant_id: str,
+    customer_id: Any,
+    event_id: Any,
+    occurred_at: Any,
+    sequence: int,
+) -> str:
+    title = f"Phase 4 E2E demo follow-up {sequence}"
+    existing = connection.execute(
+        "SELECT id FROM recommendations WHERE tenant_id = %s AND title = %s LIMIT 1",
+        (tenant_id, title),
+    ).fetchone()
+    if existing:
+        return str(existing["id"])
+
+    observed = [{
+        "event_id": str(event_id),
+        "fact": "A synthetic customer order was recorded.",
+        "occurred_at": occurred_at.isoformat(),
+    }]
+    inferred = [{
+        "hypothesis": "A follow-up may be useful after reviewing this order.",
+        "metric_name": "recent_order_count",
+        "metric_value": 1,
+        "confidence": 0.72,
+    }]
+    gaps = ["Other sales channels may not be connected."]
+    refs = [{"event_id": str(event_id), "reason": "Synthetic order history provides context."}]
+    action = {
+        "channel": "email",
+        "recipient": "[CUSTOMER_1]",
+        "subject": "A quick follow-up",
+        "draft_message": "Thank you for your recent order. Please let us know if we can help.",
+    }
+    row = connection.execute(
+        """
+        INSERT INTO recommendations
+          (tenant_id, customer_id, action_type, strategy_used, priority_score, confidence,
+           title, explanation, observed_facts, inferred_signals, unknown_gaps,
+           uncertainty_notes, evidence_refs, suggested_action, is_holdout, status, expires_at)
+        VALUES (%s, %s, 'winback_followup', 'rules_and_stats_v1', %s, 0.72,
+           %s, 'A recent synthetic order is available for review.',
+           %s, %s, %s,
+           'A follow-up is a suggestion, not a verified customer need.',
+           %s, %s, FALSE, 'PENDING_REVIEW', NOW() + INTERVAL '2 days')
+        RETURNING id
+        """,
+        (
+            tenant_id, customer_id, 1.0 - (sequence / 1000.0), title,
+            Jsonb(observed), Jsonb(inferred), Jsonb(gaps), Jsonb(refs), Jsonb(action),
+        ),
+    ).fetchone()
+    if not row:
+        raise RuntimeError("Phase 4 recommendation fixture insert returned no row.")
+    return str(row["id"])
+
+
+def seed_tenant(connection: psycopg.Connection[Any], tenant_id: str) -> dict[str, Any]:
     connection.execute(
         "SELECT set_config('app.current_tenant_id', %s, true)", (tenant_id,)
     )
@@ -49,54 +107,12 @@ def seed_tenant(connection: psycopg.Connection[Any], tenant_id: str) -> dict[str
     if not event:
         raise RuntimeError(f"No order event found for the Phase 4 demo customer in {tenant_id}.")
 
-    title = "Phase 4 E2E demo follow-up"
-    recommendation = connection.execute(
-        "SELECT id FROM recommendations WHERE tenant_id = %s AND title = %s LIMIT 1",
-        (tenant_id, title),
-    ).fetchone()
-    if recommendation:
-        recommendation_id = str(recommendation["id"])
-    else:
-        observed = [{
-            "event_id": str(event["id"]),
-            "fact": "A synthetic customer order was recorded.",
-            "occurred_at": event["occurred_at"].isoformat(),
-        }]
-        inferred = [{
-            "hypothesis": "A follow-up may be useful after reviewing this order.",
-            "metric_name": "recent_order_count",
-            "metric_value": 1,
-            "confidence": 0.72,
-        }]
-        gaps = ["Other sales channels may not be connected."]
-        refs = [{"event_id": str(event["id"]), "reason": "Synthetic order history provides context."}]
-        action = {
-            "channel": "email",
-            "recipient": "[CUSTOMER_1]",
-            "subject": "A quick follow-up",
-            "draft_message": "Thank you for your recent order. Please let us know if we can help.",
-        }
-        row = connection.execute(
-            """
-            INSERT INTO recommendations
-              (tenant_id, customer_id, action_type, strategy_used, priority_score, confidence,
-               title, explanation, observed_facts, inferred_signals, unknown_gaps,
-               uncertainty_notes, evidence_refs, suggested_action, is_holdout, status, expires_at)
-            VALUES (%s, %s, 'winback_followup', 'rules_and_stats_v1', 0.999, 0.72,
-               %s, 'A recent synthetic order is available for review.',
-               %s, %s, %s,
-               'A follow-up is a suggestion, not a verified customer need.',
-               %s, %s, FALSE, 'PENDING_REVIEW', NOW() + INTERVAL '2 days')
-            RETURNING id
-            """,
-            (
-                tenant_id, customer["id"], title, Jsonb(observed), Jsonb(inferred),
-                Jsonb(gaps), Jsonb(refs), Jsonb(action),
-            ),
-        ).fetchone()
-        if not row:
-            raise RuntimeError("Phase 4 recommendation fixture insert returned no row.")
-        recommendation_id = str(row["id"])
+    recommendation_ids = [
+        ensure_recommendation(
+            connection, tenant_id, customer["id"], event["id"], event["occurred_at"], sequence
+        )
+        for sequence in (1, 2, 3)
+    ]
 
     for review_case in ("confirm", "reject"):
         source_identifier = "phase4-review-" + review_case + "-" + tenant_id
@@ -114,7 +130,7 @@ def seed_tenant(connection: psycopg.Connection[Any], tenant_id: str) -> dict[str
     return {
         "tenant_id": tenant_id,
         "customer_id": str(customer["id"]),
-        "recommendation_id": recommendation_id,
+        "recommendation_ids": recommendation_ids,
     }
 
 
@@ -124,7 +140,7 @@ def main() -> None:
     database_url = os.environ.get("APP_DATABASE_URL")
     if not database_url:
         raise SystemExit("APP_DATABASE_URL is required.")
-    output: dict[str, dict[str, str]] = {}
+    output: dict[str, dict[str, Any]] = {}
     with psycopg.connect(database_url, row_factory=dict_row) as connection:
         role = connection.execute(
             "SELECT current_user AS role, COALESCE(rolsuper, false) AS is_superuser "
