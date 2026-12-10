@@ -54,6 +54,20 @@ def test_two_tenant_synthetic_fixture_covers_all_six_scenarios(
                 (tenant_id,),
             ).fetchone()
             assert float(lapsed_values["average_value"]) > 5000.0
+            complaint = connection.execute(
+                "SELECT observed_facts FROM recommendations "
+                "WHERE tenant_id = %s AND action_type = 'resolve_complaint' LIMIT 1",
+                (tenant_id,),
+            ).fetchone()
+            assert complaint
+            complaint_ids = [str(item["event_id"]) for item in complaint["observed_facts"]]
+            event_types = connection.execute(
+                "SELECT DISTINCT event_type FROM events WHERE tenant_id = %s AND id = ANY(%s::uuid[])",
+                (tenant_id, complaint_ids),
+            ).fetchall()
+            assert {"order_delivered", "message_received", "complaint_opened"}.issubset(
+                {row["event_type"] for row in event_types}
+            )
 
 
 def test_feature_engine_detects_lapse_complaint_quote_and_stock_flags(
@@ -102,12 +116,18 @@ def test_recommendations_respect_consent_normal_controls_cooldown_and_stock_null
             "FROM recommendations WHERE tenant_id = %s AND action_type = 'stock_check'",
             (tenant_id,),
         ).fetchall()
-        assert stock
+        assert len(stock) == 3
         for row in stock:
             assert row["customer_id"] is None
+            assert row["status"] == "PENDING_REVIEW"
             assert row["suggested_action"]["channel"] == "internal_task"
-            assert row["observed_facts"] and row["inferred_signals"] and row["unknown_gaps"] is not None
+            assert row["suggested_action"]["sku"]
+            assert row["observed_facts"] and row["inferred_signals"] and row["unknown_gaps"]
             assert row["evidence_refs"]
+            for fact in row["observed_facts"]:
+                assert fact["event_id"] and fact["occurred_at"]
+            for signal in row["inferred_signals"]:
+                assert signal["hypothesis"] and signal["metric_name"] and signal["confidence"] is not None
         before = _count(connection, "SELECT COUNT(*) FROM recommendations WHERE tenant_id = %s", (tenant_id,))
     from worker import run_tenant
     result = run_tenant(tenant_id, phase2_reference_time)
@@ -216,10 +236,14 @@ def test_worker_temporal_memory_recommendations_and_prompt_context_are_tenant_is
     tenant_a, tenant_b = phase2_tenant_ids
     materialize_temporal_memory(tenant_a)
     with tenant_transaction(tenant_a) as connection:
-        memories = connection.execute("SELECT tenant_id, customer_id, source_event_ids FROM customer_memory_items").fetchall()
-        recs = connection.execute("SELECT tenant_id, customer_id, observed_facts FROM recommendations").fetchall()
+        memories = connection.execute(
+            "SELECT tenant_id, customer_id, memory_tier, memory_value, source_event_ids "
+            "FROM customer_memory_items WHERE tenant_id = %s",
+            (tenant_a,),
+        ).fetchall()
+        recs = connection.execute("SELECT tenant_id, customer_id, observed_facts FROM recommendations WHERE tenant_id = %s", (tenant_a,)).fetchall()
         recommendation = connection.execute(
-            "SELECT tenant_id, action_type, title, observed_facts, inferred_signals, unknown_gaps "
+            "SELECT tenant_id, customer_id, action_type, title, observed_facts, inferred_signals, unknown_gaps "
             "FROM recommendations WHERE tenant_id = %s AND action_type = 'cross_sell' ORDER BY created_at LIMIT 1",
             (tenant_a,),
         ).fetchone()
@@ -237,6 +261,10 @@ def test_worker_temporal_memory_recommendations_and_prompt_context_are_tenant_is
         ).fetchone()
         assert memories and recs and events and customer
         assert all(str(row["tenant_id"]) == tenant_a for row in memories + recs + events)
+        long_term = next(row for row in memories if row["memory_tier"] == "long_term")
+        assert "order_frequency" in long_term["memory_value"]
+        assert "product_category_counts" in long_term["memory_value"]
+        assert long_term["source_event_ids"]
         context = build_prompt_context(
             tenant_a, dict(customer), [dict(event) for event in events],
             {

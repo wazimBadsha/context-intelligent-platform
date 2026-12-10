@@ -6,8 +6,6 @@ from typing import Any
 import pandas as pd
 from psycopg import Connection
 
-EVENT_COLUMNS = ["id", "tenant_id", "customer_id", "event_type", "occurred_at", "payload", "source_system"]
-
 
 def _as_datetime(value: Any) -> datetime | None:
     if value is None:
@@ -33,7 +31,7 @@ def generate_customer_features(
         (tenant_id,),
     ).fetchall()
     event_rows = connection.execute(
-        "SELECT id, tenant_id, customer_id, event_type, occurred_at, payload, source_system "
+        "SELECT id, tenant_id, customer_id, event_type, occurred_at, payload "
         "FROM events WHERE tenant_id = %s ORDER BY occurred_at",
         (tenant_id,),
     ).fetchall()
@@ -89,6 +87,9 @@ def generate_customer_features(
             if event["event_type"] == "complaint_opened"
             and str((event.get("payload") or {}).get("status", "open")).lower() == "open"
         ]
+        received_messages = [
+            event for event in customer_events if event["event_type"] == "message_received"
+        ]
         unanswered_quotes = [
             event for event in customer_events
             if event["event_type"] == "quote_sent"
@@ -109,9 +110,7 @@ def generate_customer_features(
             "recency_days": recency_days,
             "frequency": len(orders),
             "monetary_value_sum_synthetic": monetary_sum,
-            "monetary_value_average_synthetic": (
-                monetary_sum / len(orders) if orders else 0.0
-            ),
+            "monetary_value_average_synthetic": monetary_sum / len(orders) if orders else 0.0,
             "expected_interpurchase_interval_days": expected_interval,
             "interval_drift_ratio": interval_drift,
             "delivery_sla_breach": bool(sla_breach_ids),
@@ -119,6 +118,7 @@ def generate_customer_features(
             "delivery_sla_breach_event_ids": sla_breach_ids,
             "open_complaint": bool(complaints),
             "open_complaint_event_ids": [str(event["id"]) for event in complaints],
+            "message_received_event_ids": [str(event["id"]) for event in received_messages],
             "unanswered_quote_age_hours": max((age for age, _ in quote_ages), default=None),
             "unanswered_quote_event_ids": overdue_quote_ids,
             "event_ids": [str(event["id"]) for event in customer_events],

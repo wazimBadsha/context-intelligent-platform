@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
+from statistics import median
 from typing import Any
 from uuid import UUID
 
@@ -38,6 +39,60 @@ def compute_decayed_weight(
     return base_weight * math.exp(-math.log(2.0) * age_days / half_life_days)
 
 
+def _tier_value(
+    tier: str,
+    selected: list[dict[str, Any]],
+    reference_time: datetime,
+    base_weight: float,
+    half_life: float,
+) -> dict[str, Any]:
+    counts = Counter(str(event["event_type"]) for event in selected)
+    observed_at = max(event["occurred_at"] for event in selected)
+    value: dict[str, Any] = {
+        "event_count": len(selected),
+        "event_type_counts": dict(counts),
+        "last_event_type": str(selected[-1]["event_type"]),
+        "last_observed_at": observed_at.isoformat(),
+        "decayed_weight": compute_decayed_weight(base_weight, observed_at, half_life, reference_time),
+    }
+    if tier != "long_term":
+        return value
+
+    orders = [
+        event for event in selected
+        if event["event_type"] == "order_placed"
+    ]
+    order_times = sorted(event["occurred_at"] for event in orders)
+    inter_purchase_days = [
+        (order_times[index] - order_times[index - 1]).total_seconds() / 86400.0
+        for index in range(1, len(order_times))
+    ]
+    sku_counts: Counter[str] = Counter()
+    category_counts: Counter[str] = Counter()
+    synthetic_order_value = 0.0
+    for event in orders:
+        payload = event.get("payload") or {}
+        synthetic_order_value += float(payload.get("synthetic_value_inr", 0) or 0)
+        for item in payload.get("items", []):
+            if not isinstance(item, dict):
+                continue
+            if item.get("sku"):
+                sku_counts[str(item["sku"])] += 1
+            if item.get("category"):
+                category_counts[str(item["category"])] += 1
+    value.update({
+        "order_frequency": len(orders),
+        "expected_interpurchase_interval_days": median(inter_purchase_days) if inter_purchase_days else None,
+        "synthetic_order_value_sum_inr": synthetic_order_value,
+        "synthetic_average_order_value_inr": (
+            synthetic_order_value / len(orders) if orders else 0.0
+        ),
+        "sku_counts": dict(sku_counts),
+        "product_category_counts": dict(category_counts),
+    })
+    return value
+
+
 def _memory_rows(events: list[dict[str, Any]], reference_time: datetime) -> list[dict[str, Any]]:
     by_customer: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for event in events:
@@ -50,31 +105,26 @@ def _memory_rows(events: list[dict[str, Any]], reference_time: datetime) -> list
         customer_events.sort(key=lambda item: item["occurred_at"])
         for tier, (base_weight, half_life) in TIER_CONFIG.items():
             if tier == "session":
-                selected = [e for e in customer_events if e["occurred_at"] >= reference_time - timedelta(days=1)]
+                selected = [
+                    event for event in customer_events
+                    if event["occurred_at"] >= reference_time - timedelta(days=1)
+                ]
             elif tier == "recent":
-                selected = [e for e in customer_events if e["occurred_at"] >= reference_time - timedelta(days=30)]
+                selected = [
+                    event for event in customer_events
+                    if event["occurred_at"] >= reference_time - timedelta(days=30)
+                ]
             else:
                 selected = customer_events
             if not selected:
                 continue
-            counts = Counter(str(e["event_type"]) for e in selected)
-            source_ids = [str(e["id"]) for e in selected]
-            observed_at = max(e["occurred_at"] for e in selected)
-            latest = selected[-1]
-            key = "event_profile"
-            value = {
-                "event_count": len(selected),
-                "event_type_counts": dict(counts),
-                "last_event_type": str(latest["event_type"]),
-                "last_observed_at": observed_at.isoformat(),
-                "decayed_weight": compute_decayed_weight(base_weight, observed_at, half_life, reference_time),
-            }
+            observed_at = max(event["occurred_at"] for event in selected)
             rows.append({
                 "customer_id": UUID(customer_id),
                 "memory_tier": tier,
-                "memory_key": key,
-                "memory_value": value,
-                "source_event_ids": [UUID(event_id) for event_id in source_ids],
+                "memory_key": "event_profile",
+                "memory_value": _tier_value(tier, selected, reference_time, base_weight, half_life),
+                "source_event_ids": [UUID(str(event["id"])) for event in selected],
                 "base_weight": base_weight,
                 "decay_half_life_days": half_life,
                 "observed_at": observed_at,
@@ -91,7 +141,7 @@ def materialize_temporal_memory(
     reference = _aware(reference_time or datetime.now(timezone.utc))
     with tenant_transaction(tenant_id, database_url) as connection:
         rows = connection.execute(
-            "SELECT id, tenant_id, customer_id, event_type, occurred_at "
+            "SELECT id, tenant_id, customer_id, event_type, occurred_at, payload "
             "FROM events WHERE tenant_id = %s AND customer_id IS NOT NULL "
             "ORDER BY customer_id, occurred_at",
             (tenant_id,),
@@ -128,4 +178,5 @@ def materialize_temporal_memory(
 
 def psycopg_json(value: dict[str, Any]) -> Any:
     from psycopg.types.json import Jsonb
+
     return Jsonb(value)

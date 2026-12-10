@@ -5,7 +5,10 @@ from typing import Any
 from stats_v1 import deterministic_priority
 
 
-def generate_rule_candidates(customer_features: list[dict[str, Any]], sku_features: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def generate_rule_candidates(
+    customer_features: list[dict[str, Any]],
+    sku_features: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
     for feature in customer_features:
         if feature.get("consent_status") != "GRANTED":
@@ -19,14 +22,17 @@ def generate_rule_candidates(customer_features: list[dict[str, Any]], sku_featur
         }
         if feature.get("open_complaint") or feature.get("delivery_sla_breach"):
             score, confidence = deterministic_priority("resolve_complaint", feature)
+            complaint_evidence = list(feature.get("open_complaint_event_ids") or [])
+            complaint_evidence.extend(feature.get("delivery_sla_breach_event_ids") or [])
+            complaint_evidence.extend(feature.get("message_received_event_ids") or [])
             candidates.append({
                 **common, "action_type": "resolve_complaint", "strategy_used": "rules_and_stats_v1",
                 "priority_score": score, "confidence": confidence,
                 "title": "Resolve open delivery complaint", "decision_type": "complaint_triage",
-                "channel": "whatsapp", "observed_detail": "A delivery complaint is still open after an SLA breach.",
+                "channel": "whatsapp", "observed_detail": "A delivery complaint remains open after an observed delivery SLA breach.",
                 "metric_name": "delivery_sla_breach_count",
                 "metric_value": feature.get("delivery_sla_breach_count", 0),
-                "evidence_event_ids": feature.get("open_complaint_event_ids") or feature.get("event_ids", [])[-2:],
+                "evidence_event_ids": list(dict.fromkeys(complaint_evidence)) or feature.get("event_ids", [])[-2:],
             })
         quote_age = feature.get("unanswered_quote_age_hours")
         if quote_age is not None and float(quote_age) > 72:

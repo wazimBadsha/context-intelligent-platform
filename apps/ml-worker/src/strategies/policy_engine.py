@@ -63,6 +63,7 @@ def _cooldown_active(
     tenant_id: str,
     customer_id: str | None,
     action_type: str,
+    resource_sku: str | None = None,
 ) -> bool:
     row = connection.execute(
         """
@@ -72,10 +73,11 @@ def _cooldown_active(
           AND action_type = %s
           AND status = ANY(%s::text[])
           AND created_at >= NOW() - INTERVAL '7 days'
+          AND (%s::text IS NULL OR suggested_action->>'sku' = %s)
         ORDER BY created_at DESC
         LIMIT 1
         """,
-        (tenant_id, customer_id, action_type, COOLDOWN_STATUSES),
+        (tenant_id, customer_id, action_type, COOLDOWN_STATUSES, resource_sku, resource_sku),
     ).fetchone()
     return row is not None
 
@@ -126,7 +128,8 @@ def persist_recommendation_candidates(
             summary["suppressed_consent"] += 1
             continue
         action_type = str(candidate["action_type"])
-        if _cooldown_active(connection, tenant_id, customer_id, action_type):
+        resource_sku = str(candidate["sku"]) if action_type == "stock_check" else None
+        if _cooldown_active(connection, tenant_id, customer_id, action_type, resource_sku):
             summary["suppressed_cooldown"] += 1
             continue
 
@@ -180,6 +183,7 @@ def persist_recommendation_candidates(
                 "subject": "Inventory threshold review" if customer_id is None else "Follow-up regarding your recent activity",
                 "draft_message": "Review stock for " + str(candidate.get("sku", "the item")) + "."
                 if customer_id is None else "A human-reviewed follow-up draft will be prepared.",
+                **({"sku": str(candidate["sku"])} if action_type == "stock_check" else {}),
             },
         }
         hydrated_events = connection.execute(
@@ -200,6 +204,7 @@ def persist_recommendation_candidates(
             status = "PENDING_REVIEW"
         recommendation["explanation"] = generated["explanation"]
         recommendation["suggested_action"]["draft_message"] = generated["draft_message"]
+        recommendation["status"] = status
         errors = sorted(_VALIDATOR.iter_errors(recommendation), key=lambda error: list(error.path))
         if errors:
             raise ValueError(
