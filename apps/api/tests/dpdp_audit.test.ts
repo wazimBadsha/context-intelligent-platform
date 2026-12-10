@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
 import { buildApp } from "../src/app";
 import { withTenantTransaction } from "../src/middleware/tenantContext";
-import { createTestContext } from "./helpers";
+import { createTestContext, createTestTenantToken } from "./helpers";
 
 const contextPromise = createTestContext();
 after(async () => (await contextPromise).cleanup());
@@ -84,7 +84,7 @@ test("consent lifecycle is audited; erasure scrubs linked and unlinked PII; app_
     const granted = await app.inject({
       method: "POST",
       url: "/customers/" + customerId + "/consent",
-      headers: { "x-tenant-id": tenantId, "x-actor-id": "privacy-reviewer" },
+      headers: { authorization: "Bearer " + createTestTenantToken(tenantId, "privacy-reviewer") },
       payload: { status: "GRANTED" }
     });
     assert.equal(granted.statusCode, 200, granted.body);
@@ -92,7 +92,7 @@ test("consent lifecycle is audited; erasure scrubs linked and unlinked PII; app_
     const revoked = await app.inject({
       method: "POST",
       url: "/customers/" + customerId + "/consent",
-      headers: { "x-tenant-id": tenantId, "x-actor-id": "privacy-reviewer" },
+      headers: { authorization: "Bearer " + createTestTenantToken(tenantId, "privacy-reviewer") },
       payload: { status: "REVOKED" }
     });
     assert.equal(revoked.statusCode, 200, revoked.body);
@@ -111,7 +111,7 @@ test("consent lifecycle is audited; erasure scrubs linked and unlinked PII; app_
     const erasureRequested = await app.inject({
       method: "POST",
       url: "/customers/" + customerId + "/consent",
-      headers: { "x-tenant-id": tenantId, "x-actor-id": "privacy-reviewer" },
+      headers: { authorization: "Bearer " + createTestTenantToken(tenantId, "privacy-reviewer") },
       payload: { status: "ERASURE_REQUESTED" }
     });
     assert.equal(erasureRequested.statusCode, 200, erasureRequested.body);
@@ -119,7 +119,7 @@ test("consent lifecycle is audited; erasure scrubs linked and unlinked PII; app_
     const erased = await app.inject({
       method: "POST",
       url: "/customers/" + customerId + "/consent",
-      headers: { "x-tenant-id": tenantId, "x-actor-id": "privacy-reviewer" },
+      headers: { authorization: "Bearer " + createTestTenantToken(tenantId, "privacy-reviewer") },
       payload: { status: "ERASED" }
     });
     assert.equal(erased.statusCode, 200, erased.body);

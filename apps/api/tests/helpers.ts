@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import type { Pool } from "pg";
 import { createAppPool, assertAppUserRole } from "../src/db/pool";
 import { LocalS3CompatibleStorage } from "../src/modules/ingestion/storage";
@@ -31,7 +32,6 @@ export async function createTestContext(): Promise<TestContext> {
     async createTenant(name: string): Promise<string> {
       const id = TENANTS[name];
       if (!id) throw new Error("No CI-preseeded tenant fixture configured for " + name);
-
       await withTenantTransaction(appPool, id, async (client) => {
         const result = await client.query("SELECT id FROM tenants WHERE id = $1", [id]);
         if (result.rowCount !== 1) {
@@ -45,6 +45,25 @@ export async function createTestContext(): Promise<TestContext> {
       await appPool.end();
     }
   };
+}
+
+export function createTestTenantToken(tenantId: string, actorId = "integration-test-actor"): string {
+  const secret = process.env.JWT_SECRET;
+  if (!secret || Buffer.byteLength(secret, "utf8") < 32) {
+    throw new Error("JWT_SECRET must be configured for integration tests.");
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify({
+    tenant_id: tenantId,
+    sub: actorId,
+    iat: now,
+    exp: now + 600
+  })).toString("base64url");
+  const unsigned = header + "." + payload;
+  const signature = createHmac("sha256", secret).update(unsigned).digest("base64url");
+  return unsigned + "." + signature;
 }
 
 export function buildMultipartBody(

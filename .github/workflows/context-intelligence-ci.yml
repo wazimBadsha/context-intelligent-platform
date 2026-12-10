@@ -29,6 +29,7 @@ jobs:
 
     env:
       APP_DATABASE_URL: postgresql://app_user:ci-app-user-password@127.0.0.1:5432/context_intelligence
+      JWT_SECRET: ci-tenant-jwt-secret-at-least-32-bytes-long
       S3_ENDPOINT: http://127.0.0.1:4566
       S3_BUCKET: context-intelligence-raw-ci
       AWS_REGION: us-east-1

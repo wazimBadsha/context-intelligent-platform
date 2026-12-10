@@ -4,7 +4,7 @@ import ExcelJS from "exceljs";
 import { buildApp } from "../src/app";
 import { withTenantTransaction } from "../src/middleware/tenantContext";
 import { parseTabularFile } from "../src/modules/ingestion/parser";
-import { createTestContext, buildMultipartBody } from "./helpers";
+import { createTestContext, buildMultipartBody, createTestTenantToken } from "./helpers";
 
 const contextPromise = createTestContext();
 after(async () => (await contextPromise).cleanup());
@@ -60,7 +60,7 @@ test("CSV upload archives raw input, quarantines malformed rows, and is idempote
       method: "POST",
       url: "/ingestion/upload",
       headers: {
-        "x-tenant-id": tenantId,
+        "authorization": "Bearer " + createTestTenantToken(tenantId, "ingestion-test"),
         "content-type": "multipart/form-data; boundary=" + boundary
       },
       payload
@@ -78,7 +78,7 @@ test("CSV upload archives raw input, quarantines malformed rows, and is idempote
       method: "POST",
       url: "/ingestion/upload",
       headers: {
-        "x-tenant-id": tenantId,
+        "authorization": "Bearer " + createTestTenantToken(tenantId, "ingestion-test"),
         "content-type": "multipart/form-data; boundary=" + boundary
       },
       payload
