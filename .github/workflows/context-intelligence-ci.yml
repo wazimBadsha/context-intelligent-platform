@@ -1,0 +1,22 @@
+name: Context Intelligence Phase 0 CI
+on:
+  pull_request:
+    paths: ['**']
+  push:
+    branches: [main, 'feat/**', 'fix/**']
+jobs:
+  phase0-static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate migration and RLS bootstrap
+        run: |
+          test -s db/migrations/001_initial_schema.sql
+          test -s db/migrations/002_rls_policies.sql
+          grep -q 'FORCE ROW LEVEL SECURITY' db/migrations/002_rls_policies.sql
+          grep -q 'CREATE EXTENSION IF NOT EXISTS vector' db/migrations/001_initial_schema.sql
+          test -s db/init/00-create-app-user.sh
+      - name: Validate Compose
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
