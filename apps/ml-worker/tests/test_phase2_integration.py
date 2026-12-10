@@ -355,7 +355,8 @@ def test_offline_llm_fallback_is_cached_and_tenant_budgets_are_isolated(
             )
             assert first == second
             assert _count(connection, "SELECT COUNT(*) FROM llm_prompt_cache WHERE tenant_id = %s", (tenant_id,)) >= 1
-            assert generator._reserve_monthly_tokens(connection, tenant_id, 25)
+            initial_reservation = 25 if tenant_id == tenant_a else 10
+            assert generator._reserve_monthly_tokens(connection, tenant_id, initial_reservation)
     with tenant_transaction(tenant_a) as connection:
         assert not generator._reserve_monthly_tokens(connection, tenant_a, 80)
     with tenant_transaction(tenant_b) as connection:

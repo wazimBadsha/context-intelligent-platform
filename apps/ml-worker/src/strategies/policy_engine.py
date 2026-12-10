@@ -65,19 +65,25 @@ def _cooldown_active(
     action_type: str,
     resource_sku: str | None = None,
 ) -> bool:
+    customer_predicate = "customer_id IS NULL" if customer_id is None else "customer_id = %s::uuid"
+    parameters: tuple[Any, ...] = (
+        (tenant_id, action_type, COOLDOWN_STATUSES, resource_sku, resource_sku)
+        if customer_id is None
+        else (tenant_id, customer_id, action_type, COOLDOWN_STATUSES, resource_sku, resource_sku)
+    )
+    customer_parameter = "" if customer_id is None else "%s::uuid AND "
     row = connection.execute(
         """
         SELECT id FROM recommendations
         WHERE tenant_id = %s
-          AND customer_id IS NOT DISTINCT FROM %s::uuid
-          AND action_type = %s
+          AND """ + customer_parameter + """action_type = %s
           AND status = ANY(%s::text[])
           AND created_at >= NOW() - INTERVAL '7 days'
           AND (%s::text IS NULL OR suggested_action->>'sku' = %s)
         ORDER BY created_at DESC
         LIMIT 1
-        """,
-        (tenant_id, customer_id, action_type, COOLDOWN_STATUSES, resource_sku, resource_sku),
+        """.replace("AND " + customer_parameter, "AND " + customer_predicate + " AND " if customer_id is None else "AND customer_id = %s::uuid AND "),
+        parameters,
     ).fetchone()
     return row is not None
 
