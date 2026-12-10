@@ -91,10 +91,13 @@ describe("design system and server-only session boundary", () => {
     const packageSource = readFileSync(resolve(root, "package.json"), "utf8");
     const bff = readFileSync(resolve(root, "src/app/api/backend/[...path]/route.ts"), "utf8");
     const session = readFileSync(resolve(root, "src/lib/demo-session.ts"), "utf8");
+    const sessionRoute = readFileSync(resolve(root, "src/app/api/demo/session/route.ts"), "utf8");
     expect(packageSource).not.toContain("NEXT_PUBLIC_JWT_SECRET");
     expect(bff).not.toContain("NEXT_PUBLIC_JWT_SECRET");
     expect(session).toContain("process.env.JWT_SECRET");
     expect(session).not.toContain("NEXT_PUBLIC_JWT_SECRET");
-    expect(bff).toContain("httpOnly");
+    expect(sessionRoute).toContain("httpOnly");
+    expect(bff).toContain("DEMO_COOKIE_NAME");
+    expect(bff).toContain('headers.set("authorization", "Bearer " + token)');
   });
 });
