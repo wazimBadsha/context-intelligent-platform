@@ -10,8 +10,6 @@ from uuid import UUID, uuid5
 import psycopg
 from psycopg.types.json import Jsonb
 
-from apps_dummy import unused  # type: ignore[import-not-found]  # removed by the seed launcher below
-
 NAMESPACE = UUID("4f8d6f24-4d1e-4c7c-9b6a-58c7f4af9e10")
 SCENARIOS = {
     "lapsed_high_value_repeat": range(0, 20),
@@ -209,6 +207,19 @@ def seed_tenant(
                             "scenario": scenario,
                         },
                         "Synthetic bulk/service quote sent; no reply recorded after more than 72 hours.",
+                    )
+
+                if scenario == "normal_active_control" and index < 73:
+                    _insert_event(
+                        connection, tenant_id, customer_id, "instagram", "message_received",
+                        "active-session-message-" + str(index), reference_time - timedelta(hours=2),
+                        {
+                            "channel": "instagram",
+                            "message_kind": "product_question",
+                            "status": "answered",
+                            "scenario": scenario,
+                        },
+                        "Synthetic routine product question with no open complaint or outreach need.",
                     )
 
             inventory = [
