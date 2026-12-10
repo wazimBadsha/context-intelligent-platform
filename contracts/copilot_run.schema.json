@@ -48,7 +48,7 @@
     },
     {
       "if": { "properties": { "state": { "const": "EVIDENCE_READY" } }, "required": ["state"] },
-      "then": { "properties": { "observed_facts": { "minItems": 1 } } }
+      "then": { "properties": { "observed_facts": { "type": "array", "minItems": 1 } } }
     },
     {
       "if": { "properties": { "state": { "enum": ["ACTION_PREPARED", "APPROVED"] } }, "required": ["state"] },
