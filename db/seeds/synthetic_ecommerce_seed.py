@@ -10,7 +10,6 @@ from uuid import UUID, uuid5
 import psycopg
 from psycopg.types.json import Jsonb
 
-NAMESPACE = UUID("4f8d6f24-4d1e-4c7c-9b6a-58c7f4af9e10")
 SCENARIOS = {
     "lapsed_high_value_repeat": range(0, 20),
     "unresolved_whatsapp_complaint": range(20, 35),
@@ -119,7 +118,6 @@ def seed_tenant(
                         Jsonb({"synthetic": True, "scenario": scenario, "seed_version": 1}),
                     ),
                 )
-                counts["customers"] += 1
 
                 if scenario == "lapsed_high_value_repeat":
                     offsets = [160, 130, 100, 70]
@@ -143,13 +141,18 @@ def seed_tenant(
                         ]
                     else:
                         items = [{"sku": "daily_essentials_" + str(index % 6), "category": "essentials"}]
+                    synthetic_value = (
+                        12000 + (order_no * 500) + index * 25
+                        if scenario == "lapsed_high_value_repeat"
+                        else 450 + ((index * 17 + order_no * 31) % 1250)
+                    )
                     _insert_event(
                         connection, tenant_id, customer_id, "shopify", "order_placed",
                         "order-" + str(index) + "-" + str(order_no), order_at,
                         {
                             "order_id": "SYN-" + str(index) + "-" + str(order_no),
                             "items": items,
-                            "synthetic_value_inr": 450 + ((index * 17 + order_no * 31) % 1250),
+                            "synthetic_value_inr": synthetic_value,
                             "scenario": scenario,
                         },
                         "Synthetic order placed with item-level event provenance.",
@@ -161,36 +164,20 @@ def seed_tenant(
                     _insert_event(
                         connection, tenant_id, customer_id, "shopify", "order_delivered",
                         "delivery-late-" + str(index), delivered_at,
-                        {
-                            "expected_delivery_at": expected_at.isoformat(),
-                            "sla_breached": True,
-                            "delivery_status": "late",
-                            "scenario": scenario,
-                        },
+                        {"expected_delivery_at": expected_at.isoformat(), "sla_breached": True, "delivery_status": "late", "scenario": scenario},
                         "Synthetic delivery arrived after the committed SLA.",
                     )
                     complaint_at = reference_time - timedelta(days=4)
                     _insert_event(
                         connection, tenant_id, customer_id, "whatsapp", "message_received",
                         "whatsapp-message-" + str(index), complaint_at,
-                        {
-                            "channel": "whatsapp",
-                            "thread_id": "wa-thread-" + str(index),
-                            "message_kind": "delivery_complaint",
-                            "status": "unresolved",
-                            "scenario": scenario,
-                        },
+                        {"channel": "whatsapp", "thread_id": "wa-thread-" + str(index), "message_kind": "delivery_complaint", "status": "unresolved", "scenario": scenario},
                         "Synthetic WhatsApp message reports a late delivery; no response is recorded.",
                     )
                     _insert_event(
                         connection, tenant_id, customer_id, "whatsapp", "complaint_opened",
                         "complaint-" + str(index), complaint_at,
-                        {
-                            "channel": "whatsapp",
-                            "status": "open",
-                            "delivery_sla_breached": True,
-                            "scenario": scenario,
-                        },
+                        {"channel": "whatsapp", "status": "open", "delivery_sla_breached": True, "scenario": scenario},
                         "Synthetic delivery complaint remains unresolved.",
                     )
 
@@ -199,13 +186,7 @@ def seed_tenant(
                     _insert_event(
                         connection, tenant_id, customer_id, "gmail", "quote_sent",
                         "quote-" + str(index), quote_at,
-                        {
-                            "channel": "email",
-                            "quote_type": "bulk_service",
-                            "quote_reference": "SYN-QUOTE-" + str(index),
-                            "responded": False,
-                            "scenario": scenario,
-                        },
+                        {"channel": "email", "quote_type": "bulk_service", "quote_reference": "SYN-QUOTE-" + str(index), "responded": False, "scenario": scenario},
                         "Synthetic bulk/service quote sent; no reply recorded after more than 72 hours.",
                     )
 
@@ -213,12 +194,7 @@ def seed_tenant(
                     _insert_event(
                         connection, tenant_id, customer_id, "instagram", "message_received",
                         "active-session-message-" + str(index), reference_time - timedelta(hours=2),
-                        {
-                            "channel": "instagram",
-                            "message_kind": "product_question",
-                            "status": "answered",
-                            "scenario": scenario,
-                        },
+                        {"channel": "instagram", "message_kind": "product_question", "status": "answered", "scenario": scenario},
                         "Synthetic routine product question with no open complaint or outreach need.",
                     )
 
@@ -232,14 +208,10 @@ def seed_tenant(
                 _insert_event(
                     connection, tenant_id, None, "shopify", "inventory_updated",
                     "inventory-" + sku, reference_time - timedelta(hours=2),
-                    {
-                        "sku": sku,
-                        "current_stock": stock,
-                        "reorder_point": reorder_point,
-                        "stock_below_threshold": stock <= reorder_point,
-                    },
+                    {"sku": sku, "current_stock": stock, "reorder_point": reorder_point, "stock_below_threshold": stock <= reorder_point},
                     "Synthetic inventory level updated for SKU " + sku + ".",
                 )
+            counts["customers"] = customers_per_tenant
             counts["events"] = int(connection.execute(
                 "SELECT COUNT(*) FROM events WHERE tenant_id = %s", (tenant_id,)
             ).fetchone()[0])
@@ -272,10 +244,10 @@ def main() -> None:
     parser.add_argument("--as-of", default=os.environ.get("PHASE2_AS_OF", ""))
     args = parser.parse_args()
     tenant_ids = [value.strip() for value in args.tenant_ids.split(",") if value.strip()]
-    if args.as_of:
-        reference = datetime.fromisoformat(args.as_of.replace("Z", "+00:00"))
-    else:
-        reference = datetime.now(timezone.utc)
+    reference = (
+        datetime.fromisoformat(args.as_of.replace("Z", "+00:00"))
+        if args.as_of else datetime.now(timezone.utc)
+    )
     result = seed_dataset(tenant_ids, reference, args.customers_per_tenant)
     print(json.dumps({"synthetic_only": True, "tenants": result}, indent=2, default=str))
 

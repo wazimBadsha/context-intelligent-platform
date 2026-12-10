@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import json
 from typing import Any
+from uuid import uuid5, NAMESPACE_URL
 
 import pytest
 
@@ -27,8 +27,7 @@ def test_two_tenant_synthetic_fixture_covers_all_six_scenarios(
             for event_type in ("order_delivered", "message_received", "complaint_opened", "quote_sent", "inventory_updated"):
                 assert _count(connection, "SELECT COUNT(*) FROM events WHERE tenant_id = %s AND event_type = %s", (tenant_id, event_type)) > 0
             scenarios = connection.execute(
-                "SELECT metadata->>'scenario' AS scenario, COUNT(*) AS count FROM customers "
-                "WHERE tenant_id = %s GROUP BY metadata->>'scenario'",
+                "SELECT metadata->>'scenario' AS scenario FROM customers WHERE tenant_id = %s",
                 (tenant_id,),
             ).fetchall()
             names = {row["scenario"] for row in scenarios}
@@ -37,17 +36,36 @@ def test_two_tenant_synthetic_fixture_covers_all_six_scenarios(
                 "unanswered_email_quote", "complementary_cross_sell",
                 "normal_active_control", "revoked_consent_control",
             }.issubset(names)
+            cross_sell = _count(
+                connection,
+                "SELECT COUNT(*) FROM recommendations WHERE tenant_id = %s AND action_type = 'cross_sell'",
+                (tenant_id,),
+            )
+            assert cross_sell > 0
+            lapsed_values = connection.execute(
+                """
+                SELECT AVG((event.payload->>'synthetic_value_inr')::numeric) AS average_value
+                FROM events event JOIN customers customer
+                  ON customer.id = event.customer_id AND customer.tenant_id = event.tenant_id
+                WHERE event.tenant_id = %s
+                  AND customer.metadata->>'scenario' = 'lapsed_high_value_repeat'
+                  AND event.event_type = 'order_placed'
+                """,
+                (tenant_id,),
+            ).fetchone()
+            assert float(lapsed_values["average_value"]) > 5000.0
 
 
 def test_feature_engine_detects_lapse_complaint_quote_and_stock_flags(
     phase2_tenant_ids: list[str],
     phase2_run_results: dict[str, dict[str, int]],
+    phase2_reference_time: Any,
 ) -> None:
     from features.feature_generation import generate_customer_features, generate_sku_features
 
     tenant_id = phase2_tenant_ids[0]
     with tenant_transaction(tenant_id) as connection:
-        features = generate_customer_features(connection, tenant_id)
+        features = generate_customer_features(connection, tenant_id, phase2_reference_time)
         assert bool(features["interval_drift_ratio"].fillna(0).gt(1.5).any())
         assert bool(features["delivery_sla_breach"].any())
         assert bool(features["open_complaint"].any())
@@ -59,6 +77,7 @@ def test_feature_engine_detects_lapse_complaint_quote_and_stock_flags(
 def test_recommendations_respect_consent_normal_controls_cooldown_and_stock_null(
     phase2_tenant_ids: list[str],
     phase2_run_results: dict[str, dict[str, int]],
+    phase2_reference_time: Any,
 ) -> None:
     tenant_id = phase2_tenant_ids[0]
     with tenant_transaction(tenant_id) as connection:
@@ -90,14 +109,56 @@ def test_recommendations_respect_consent_normal_controls_cooldown_and_stock_null
             assert row["observed_facts"] and row["inferred_signals"] and row["unknown_gaps"] is not None
             assert row["evidence_refs"]
         before = _count(connection, "SELECT COUNT(*) FROM recommendations WHERE tenant_id = %s", (tenant_id,))
-    again = policy_engine  # the tenant worker rerun uses the same candidate generation and cooldown index
     from worker import run_tenant
-    result = run_tenant(tenant_id)
+    result = run_tenant(tenant_id, phase2_reference_time)
     assert result["suppressed_cooldown"] > 0
     with tenant_transaction(tenant_id) as connection:
         after = _count(connection, "SELECT COUNT(*) FROM recommendations WHERE tenant_id = %s", (tenant_id,))
     assert after == before
-    assert again is policy_engine
+
+
+def test_revoked_customer_is_suppressed_even_when_candidate_is_offered(
+    phase2_tenant_ids: list[str],
+) -> None:
+    tenant_id = phase2_tenant_ids[0]
+    with tenant_transaction(tenant_id) as connection:
+        row = connection.execute(
+            """
+            SELECT customer.id, event.id AS event_id
+            FROM customers customer
+            JOIN events event ON event.tenant_id = customer.tenant_id AND event.customer_id = customer.id
+            WHERE customer.tenant_id = %s AND customer.consent_status = 'REVOKED'
+            ORDER BY event.occurred_at DESC LIMIT 1
+            """,
+            (tenant_id,),
+        ).fetchone()
+        assert row
+        result = policy_engine.persist_recommendation_candidates(
+            connection,
+            tenant_id,
+            [{
+                "tenant_id": tenant_id, "customer_id": str(row["id"]),
+                "action_type": "winback_followup", "strategy_used": "rules_and_stats_v1",
+                "priority_score": 0.8, "confidence": 0.8, "title": "Consent suppression",
+                "decision_type": "customer_followup", "risk_level": "low", "channel": "email",
+                "observed_detail": "A synthetic event was selected to test consent enforcement.",
+                "evidence_event_ids": [str(row["event_id"])],
+            }],
+        )
+        assert result["suppressed_consent"] == 1
+        assert result["created"] == 0
+
+
+def test_deterministic_holdout_assignment_is_approximately_ten_percent() -> None:
+    tenant_id = "20000000-0000-4000-8000-000000000001"
+    samples = [
+        policy_engine.is_deterministic_holdout(
+            tenant_id, str(uuid5(NAMESPACE_URL, "synthetic-customer-" + str(index))), "winback_followup"
+        )
+        for index in range(1000)
+    ]
+    rate = sum(samples) / len(samples)
+    assert 0.07 <= rate <= 0.13
 
 
 def test_holdout_persists_without_invoking_llm_drafter(

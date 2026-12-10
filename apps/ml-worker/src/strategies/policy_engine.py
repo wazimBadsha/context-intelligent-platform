@@ -14,13 +14,17 @@ from psycopg.types.json import Jsonb
 from llm.generator import generate_explanation_and_followup
 from router.strategy_router import DecisionRequest, StrategyRouter, TenantMaturityProfile
 from strategies.item_sim_v1 import generate_item_similarity_candidates
+from strategies.ranker_lgbm import score_mature_candidates
 from strategies.rules_v1 import generate_rule_candidates
 
 RECOMMENDATION_SCHEMA = Path(__file__).resolve().parents[4] / "contracts" / "recommendation.schema.json"
 with RECOMMENDATION_SCHEMA.open("r", encoding="utf-8") as schema_file:
     _SCHEMA = json.load(schema_file)
 _VALIDATOR = Draft202012Validator(_SCHEMA, format_checker=FormatChecker())
-COOLDOWN_STATUSES = ["PENDING_REVIEW", "APPROVED", "EDITED_AND_APPROVED", "EXECUTED", "REJECTED"]
+COOLDOWN_STATUSES = [
+    "PENDING_REVIEW", "APPROVED", "EDITED_AND_APPROVED", "EXECUTED",
+    "REJECTED", "HOLDOUT_SUPPRESSED",
+]
 
 
 def is_deterministic_holdout(tenant_id: str, customer_id: str, action_type: str) -> bool:
@@ -28,10 +32,16 @@ def is_deterministic_holdout(tenant_id: str, customer_id: str, action_type: str)
     return int.from_bytes(digest[:8], "big") % 10 == 0
 
 
-def _evidence(connection: Connection[Any], tenant_id: str, event_ids: list[str], detail: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def _evidence(
+    connection: Connection[Any],
+    tenant_id: str,
+    event_ids: list[str],
+    detail: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     valid_ids = [str(UUID(item)) for item in event_ids]
     rows = connection.execute(
-        "SELECT id, tenant_id, event_type, occurred_at, summary_text FROM events WHERE tenant_id = %s AND id = ANY(%s::uuid[])",
+        "SELECT id, tenant_id, event_type, occurred_at, summary_text "
+        "FROM events WHERE tenant_id = %s AND id = ANY(%s::uuid[])",
         (tenant_id, valid_ids),
     ).fetchall()
     if len(rows) != len(set(valid_ids)):
@@ -48,7 +58,12 @@ def _evidence(connection: Connection[Any], tenant_id: str, event_ids: list[str],
     return facts, refs
 
 
-def _cooldown_active(connection: Connection[Any], tenant_id: str, customer_id: str | None, action_type: str) -> bool:
+def _cooldown_active(
+    connection: Connection[Any],
+    tenant_id: str,
+    customer_id: str | None,
+    action_type: str,
+) -> bool:
     row = connection.execute(
         """
         SELECT id FROM recommendations
@@ -65,11 +80,16 @@ def _cooldown_active(connection: Connection[Any], tenant_id: str, customer_id: s
     return row is not None
 
 
-def _customer_record(connection: Connection[Any], tenant_id: str, customer_id: str | None) -> dict[str, Any] | None:
+def _customer_record(
+    connection: Connection[Any],
+    tenant_id: str,
+    customer_id: str | None,
+) -> dict[str, Any] | None:
     if customer_id is None:
         return None
     row = connection.execute(
-        "SELECT id, tenant_id, consent_status, display_name, primary_email, primary_phone_e164 FROM customers WHERE tenant_id = %s AND id = %s",
+        "SELECT id, tenant_id, consent_status, display_name, primary_email, primary_phone_e164 "
+        "FROM customers WHERE tenant_id = %s AND id = %s",
         (tenant_id, customer_id),
     ).fetchone()
     if not row:
@@ -94,7 +114,7 @@ def persist_recommendation_candidates(
     maturity: TenantMaturityProfile | None = None,
     draft_generator: Any = generate_explanation_and_followup,
 ) -> dict[str, int]:
-    """Apply consent, cooldown, holdout and schema policy before persisting a recommendation."""
+    """Apply consent, cooldown, holdout and schema policy before persisting recommendations."""
     router = router or StrategyRouter()
     summary = {"created": 0, "suppressed_consent": 0, "suppressed_cooldown": 0, "holdout": 0}
     for candidate in candidates:
@@ -119,13 +139,21 @@ def persist_recommendation_candidates(
         selected_strategy = router.select_tier(decision).value
         if action_type in {"resolve_complaint", "stock_check", "quote_followup", "winback_followup"}:
             selected_strategy = "rules_and_stats_v1"
+        if selected_strategy == "lgbm_ranker_v1" and not candidate.get("ranker_scored"):
+            selected_strategy = (
+                "classical_item_sim_v1"
+                if action_type == "cross_sell" and candidate.get("strategy_used") == "classical_item_sim_v1"
+                else "rules_and_stats_v1"
+            )
         if action_type == "cross_sell" and selected_strategy == "rules_and_stats_v1" and candidate.get("strategy_used") == "classical_item_sim_v1":
             selected_strategy = "classical_item_sim_v1"
 
         evidence_ids = list(candidate.get("evidence_event_ids") or candidate.get("event_ids") or [])
         if not evidence_ids:
             raise ValueError("A recommendation requires at least one evidence event.")
-        observed_facts, evidence_refs = _evidence(connection, tenant_id, evidence_ids, str(candidate["observed_detail"]))
+        observed_facts, evidence_refs = _evidence(
+            connection, tenant_id, evidence_ids, str(candidate["observed_detail"])
+        )
         inferred = [{
             "hypothesis": str(candidate["observed_detail"]),
             "metric_name": str(candidate.get("metric_name", "event_count")),
@@ -155,7 +183,8 @@ def persist_recommendation_candidates(
             },
         }
         hydrated_events = connection.execute(
-            "SELECT id, tenant_id, event_type, occurred_at, summary_text FROM events WHERE tenant_id = %s AND id = ANY(%s::uuid[])",
+            "SELECT id, tenant_id, event_type, occurred_at, summary_text FROM events "
+            "WHERE tenant_id = %s AND id = ANY(%s::uuid[])",
             (tenant_id, evidence_ids),
         ).fetchall()
         event_records = [dict(event) for event in hydrated_events]
@@ -173,16 +202,16 @@ def persist_recommendation_candidates(
         recommendation["suggested_action"]["draft_message"] = generated["draft_message"]
         errors = sorted(_VALIDATOR.iter_errors(recommendation), key=lambda error: list(error.path))
         if errors:
-            raise ValueError("Recommendation schema validation failed: " + "; ".join(error.message for error in errors))
-
-        row = connection.execute(
+            raise ValueError(
+                "Recommendation schema validation failed: " + "; ".join(error.message for error in errors)
+            )
+        connection.execute(
             """
             INSERT INTO recommendations
               (tenant_id, customer_id, action_type, strategy_used, priority_score, confidence,
                title, explanation, observed_facts, inferred_signals, unknown_gaps,
                uncertainty_notes, evidence_refs, suggested_action, is_holdout, status)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            RETURNING id
             """,
             (
                 tenant_id, customer_id, action_type, selected_strategy,
@@ -192,30 +221,43 @@ def persist_recommendation_candidates(
                 recommendation["uncertainty_notes"], Jsonb(evidence_refs),
                 Jsonb(recommendation["suggested_action"]), is_holdout, status,
             ),
-        ).fetchone()
-        if not row:
-            raise RuntimeError("Recommendation insert did not return an ID.")
+        )
         summary["created"] += 1
     return summary
 
 
-def generate_tenant_recommendations(connection: Connection[Any], tenant_id: str) -> dict[str, int]:
-    """Generate deterministic rule/stock candidates and gated cross-sell candidates."""
+def generate_tenant_recommendations(
+    connection: Connection[Any],
+    tenant_id: str,
+    reference_time: Any = None,
+) -> dict[str, int]:
+    """Generate deterministic customer/stock candidates and maturity-gated cross-sell candidates."""
     from features.feature_generation import generate_customer_features, generate_sku_features
 
-    customer_features = generate_customer_features(connection, tenant_id)
+    customer_features = generate_customer_features(connection, tenant_id, reference_time)
     sku_features = generate_sku_features(connection, tenant_id)
     total_orders = int(connection.execute(
-        "SELECT COUNT(*) FROM events WHERE tenant_id = %s AND event_type = 'order_placed'", (tenant_id,)
+        "SELECT COUNT(*) FROM events WHERE tenant_id = %s AND event_type = 'order_placed'",
+        (tenant_id,),
     ).fetchone()["count"])
     total_customers = int(connection.execute(
         "SELECT COUNT(*) FROM customers WHERE tenant_id = %s", (tenant_id,)
     ).fetchone()["count"])
     labeled = int(connection.execute(
-        "SELECT COUNT(*) FROM action_outcomes WHERE tenant_id = %s AND outcome_status <> 'PENDING'", (tenant_id,)
+        """
+        SELECT COUNT(*) FROM action_outcomes
+        WHERE tenant_id = %s
+          AND attribution_type = 'INTERVENTION'
+          AND outcome_status IN ('CONVERTED', 'REPLIED', 'NO_RESPONSE', 'NEGATIVE')
+        """,
+        (tenant_id,),
     ).fetchone()["count"])
     maturity = TenantMaturityProfile(tenant_id, total_customers, total_orders, labeled)
-    candidates = generate_rule_candidates(customer_features.to_dict(orient="records"), sku_features.to_dict(orient="records"))
+    candidates = generate_rule_candidates(
+        customer_features.to_dict(orient="records"),
+        sku_features.to_dict(orient="records"),
+    )
     if total_orders >= 200:
         candidates.extend(generate_item_similarity_candidates(connection, tenant_id))
+    score_mature_candidates(connection, tenant_id, candidates, total_orders, labeled)
     return persist_recommendation_candidates(connection, tenant_id, candidates, maturity=maturity)

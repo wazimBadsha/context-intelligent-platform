@@ -13,7 +13,7 @@ from strategies.policy_engine import generate_tenant_recommendations
 def run_tenant(tenant_id: str, reference_time: datetime | None = None) -> dict[str, int]:
     memories = materialize_temporal_memory(tenant_id, reference_time)
     with tenant_transaction(tenant_id) as connection:
-        recommendations = generate_tenant_recommendations(connection, tenant_id)
+        recommendations = generate_tenant_recommendations(connection, tenant_id, reference_time)
     return {"memory_items_upserted": memories, **recommendations}
 
 

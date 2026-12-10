@@ -34,3 +34,15 @@ def test_high_risk_always_uses_rules_even_for_mature_tenant() -> None:
 def test_lightgbm_training_is_blocked_below_both_maturity_thresholds() -> None:
     with pytest.raises(ValueError, match="2,000 orders and 500 labeled outcomes"):
         fit_priority_ranker([[0.1, 0.2]] * 20, [0, 1] * 10, total_orders=1999, labeled_outcomes_count=500)
+
+
+def test_lightgbm_fits_and_records_a_local_mlflow_run(tmp_path) -> None:
+    model, metrics = fit_priority_ranker(
+        [[float(index % 2), float(index) / 20.0] for index in range(40)],
+        [index % 2 for index in range(40)],
+        total_orders=2000,
+        labeled_outcomes_count=500,
+        tracking_uri=tmp_path.as_uri(),
+    )
+    assert len(model.predict_proba([[0.0, 0.25]])) == 1
+    assert "training_accuracy" in metrics
