@@ -78,12 +78,12 @@
     },
     {
       "if": { "properties": { "action_type": { "const": "stock_check" } }, "required": ["action_type"] },
-      "then": { "properties": { "customer_id": { "type": "null" }, "suggested_action": { "properties": { "channel": { "const": "internal_task" }, "sku": { "type": "string", "minLength": 1 } }, "required": ["sku"] } }
+      "then": { "properties": { "customer_id": { "type": "null" }, "suggested_action": { "properties": { "channel": { "const": "internal_task" }, "sku": { "type": "string", "minLength": 1 } }, "required": ["sku"] } } }
     },
     {
       "if": { "properties": { "is_holdout": { "const": true } }, "required": ["is_holdout"] },
       "then": { "properties": { "status": { "const": "HOLDOUT_SUPPRESSED" } } },
-      "else": { "properties": { "status": { "not": { "const": "HOLDOUT_SUPPRESSED" } } } } }
+      "else": { "properties": { "status": { "not": { "const": "HOLDOUT_SUPPRESSED" } } } } 
     }
   ],
   "additionalProperties": false
