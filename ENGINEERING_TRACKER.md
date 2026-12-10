@@ -36,7 +36,7 @@ Additional mandatory controls: forced PostgreSQL RLS using non-superuser `app_us
 |---|---|---|---|
 | 0 | Repo scaffold, PostgreSQL 16 + pgvector 0.8+, Redis, LocalStack S3/SQS, CI, base migrations | **COMPLETE — RUNTIME VALIDATED** | Live PostgreSQL 16.16 + pgvector 1.0.0; migrations 001–003; non-superuser `app_user`; S3 upload archive; Compose configuration; CI run #14 green |
 | 1 | Contracts, messy CSV ingestion/quarantine, identity resolution, DPDP consent/erasure, tenant isolation | **COMPLETE — VALIDATION GATE PASSED** | Six live integration tests passed: forced RLS, HNSW vector isolation, fail-closed context, CSV/XLSX idempotency/quarantine, identity provenance, DPDP audit/erasure, and JWT tenant-claim enforcement |
-| 2 | Three-tier temporal memory, feature generation, strategy routing, evidence/policy engine, PII-safe LLM, 8-state Copilot | **COMPLETE — CI VERIFIED** | CI #55 green: 36/36 Python tests, 7/7 TypeScript integration tests, MyPy clean (18 files), strict TypeScript pass, and all three Draft 2020-12 contract schemas valid against live PostgreSQL 16.16 + pgvector 1.0.0 as `app_user` |
+| 2 | Three-tier temporal memory, feature generation, strategy routing, evidence/policy engine, PII-safe LLM, 8-state Copilot | **COMPLETE — CI VERIFIED** | CI #56 green: 36/36 Python tests, 7/7 TypeScript integration tests, MyPy clean (18 files), strict TypeScript pass, and all three Draft 2020-12 contract schemas valid against live PostgreSQL 16.16 + pgvector 1.0.0 as `app_user` |
 | 3 | Approval state machine, idempotent Action Gateway, holdout-aware outcome measurement | NOT STARTED | Unauthorized/expired/revoked/holdout dispatch rejection, approved idempotent dispatch, attribution tests |
 | 4 | Six-screen Next.js workspace and synthetic multi-channel e-commerce demo | NOT STARTED | E2E coverage for Overview, Intelligence, Customers, Context Explorer, Copilot, Connections |
 
@@ -92,7 +92,7 @@ Additional mandatory controls: forced PostgreSQL RLS using non-superuser `app_us
 
 ## Phase 2 runtime and integration evidence
 
-- Latest verified green CI run [#55](https://github.com/wazimBadsha/context-intelligent-platform/actions/runs/48490194456): **SUCCESS** on commit `3970c8097bb2b1f6733a941efaaf2e1c2f717a6e`.
+- Latest verified green CI run [#56](https://github.com/wazimBadsha/context-intelligent-platform/actions/runs/48490566542): **SUCCESS** on commit `9f1dc14f8b1b557270378f333a3f9a79c44b97d0`.
 - Database service: PostgreSQL **16.16** with pgvector **1.0.0**. The job verified `app_user | f` (`rolsuper = false`) and ran Phase 0, Phase 1 and Phase 2 migrations 001–004 against the live service.
 - Early AJV gate parsed and compiled all 3 `contracts/*.schema.json` files; the independent Python Draft 2020-12 validator also checked all 3 schemas successfully.
 - Strict TypeScript: **PASS**. `npm test`: **7 tests, 7 passed, 0 failed**.
