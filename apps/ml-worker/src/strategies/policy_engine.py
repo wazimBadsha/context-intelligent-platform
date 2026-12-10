@@ -163,8 +163,6 @@ def persist_recommendation_candidates(
                 if action_type == "cross_sell" and candidate.get("strategy_used") == "classical_item_sim_v1"
                 else "rules_and_stats_v1"
             )
-        if action_type == "cross_sell" and selected_strategy == "rules_and_stats_v1" and candidate.get("strategy_used") == "classical_item_sim_v1":
-            selected_strategy = "classical_item_sim_v1"
 
         evidence_ids = list(candidate.get("evidence_event_ids") or candidate.get("event_ids") or [])
         if not evidence_ids:

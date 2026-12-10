@@ -53,6 +53,34 @@ function assertContract(value: CopilotRunContract): void {
   if (errors.length) throw new InvalidCopilotContractError(errors);
 }
 
+
+async function assertTenantEvidence(
+  client: PoolClient,
+  tenantId: string,
+  facts: CopilotRunContract["observed_facts"]
+): Promise<void> {
+  if (facts.length === 0) return;
+  const ids = [...new Set(facts.map((fact) => fact.event_id))];
+  const result = await client.query<{ id: string; occurred_at: Date }>(
+    "SELECT id, occurred_at FROM events WHERE tenant_id = $1 AND id = ANY($2::uuid[])",
+    [tenantId, ids]
+  );
+  if (result.rows.length !== ids.length) {
+    throw new CopilotOwnershipError("One or more evidence events do not belong to this tenant.");
+  }
+  const timestamps = new Map(result.rows.map((row) => [row.id, new Date(row.occurred_at).toISOString()]));
+  for (const fact of facts) {
+    const actual = timestamps.get(fact.event_id);
+    if (!actual) throw new CopilotOwnershipError("Evidence event tenant ownership could not be verified.");
+    if (fact.occurred_at && new Date(fact.occurred_at).toISOString() !== actual) {
+      throw new InvalidCopilotContractError([
+        "/observed_facts/occurred_at must match the persisted event timestamp"
+      ]);
+    }
+    fact.occurred_at = actual;
+  }
+}
+
 async function fetchRun(client: PoolClient, tenantId: string, runId: string): Promise<CopilotRow> {
   const result = await client.query(
     "SELECT id, tenant_id, customer_id, initiated_by, query_text, state, clarification_prompt, " +
@@ -153,6 +181,7 @@ export async function advanceCopilotRun(
       error_detail: input.error_detail === undefined ? current.error_detail : input.error_detail
     };
     assertContract(next);
+    await assertTenantEvidence(client, tenantId, next.observed_facts);
     if (input.state === "ACTION_PREPARED" || input.state === "APPROVED") {
       if (!next.recommendation_id) throw new InvalidCopilotContractError(["/recommendation_id is required for this state"]);
       const recommendation = await client.query(

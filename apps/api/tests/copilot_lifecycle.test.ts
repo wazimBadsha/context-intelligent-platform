@@ -57,6 +57,33 @@ test("Copilot validates the eight-state lifecycle, allOf invariants, tenant owne
     });
     assert.equal(resumed.statusCode, 200, resumed.body);
 
+    const tenantAEventId = randomUUID();
+    const tenantBEventId = randomUUID();
+    const eventOccurredAt = new Date();
+    await withTenantTransaction(context.appPool, tenantA, async (client) => {
+      await client.query(
+        "INSERT INTO events (id, tenant_id, customer_id, source_system, source_event_id, event_type, occurred_at, payload, summary_text) " +
+        "VALUES ($1, $2, NULL, 'copilot-test', $3, 'order_placed', $4, '{}'::jsonb, 'Tenant A evidence event')",
+        [tenantAEventId, tenantA, tenantAEventId, eventOccurredAt]
+      );
+    });
+    await withTenantTransaction(context.appPool, tenantB, async (client) => {
+      await client.query(
+        "INSERT INTO events (id, tenant_id, customer_id, source_system, source_event_id, event_type, occurred_at, payload, summary_text) " +
+        "VALUES ($1, $2, NULL, 'copilot-test', $3, 'order_placed', $4, '{}'::jsonb, 'Tenant B evidence event')",
+        [tenantBEventId, tenantB, tenantBEventId, eventOccurredAt]
+      );
+    });
+
+    const foreignEvidence = await app.inject({
+      method: "POST", url: "/copilot/runs/" + runId + "/advance", headers: headersA,
+      payload: {
+        state: "EVIDENCE_READY",
+        observed_facts: [{ event_id: tenantBEventId, fact: "Foreign tenant event", occurred_at: eventOccurredAt.toISOString() }]
+      }
+    });
+    assert.equal(foreignEvidence.statusCode, 404);
+
     const missingEvidence = await app.inject({
       method: "POST", url: "/copilot/runs/" + runId + "/advance", headers: headersA,
       payload: { state: "EVIDENCE_READY", observed_facts: [] }
@@ -66,7 +93,7 @@ test("Copilot validates the eight-state lifecycle, allOf invariants, tenant owne
       method: "POST", url: "/copilot/runs/" + runId + "/advance", headers: headersA,
       payload: {
         state: "EVIDENCE_READY",
-        observed_facts: [{ event_id: randomUUID(), fact: "Synthetic order event observed", occurred_at: new Date().toISOString() }],
+        observed_facts: [{ event_id: tenantAEventId, fact: "Synthetic order event observed", occurred_at: eventOccurredAt.toISOString() }],
         inferred_signals: [{ hypothesis: "Purchase interval is above baseline", confidence: 0.8 }],
         unknown_gaps: ["Offline store orders are not connected"],
         confidence: 0.8
