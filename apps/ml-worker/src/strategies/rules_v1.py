@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from stats_v1 import deterministic_priority
+from strategies.stats_v1 import deterministic_priority
 
 
 def generate_rule_candidates(
