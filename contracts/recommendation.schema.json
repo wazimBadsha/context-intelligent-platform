@@ -83,7 +83,7 @@
     {
       "if": { "properties": { "is_holdout": { "const": true } }, "required": ["is_holdout"] },
       "then": { "properties": { "status": { "const": "HOLDOUT_SUPPRESSED" } } },
-      "else": { "properties": { "status": { "not": { "const": "HOLDOUT_SUPPRESSED" } } }
+      "else": { "properties": { "status": { "not": { "const": "HOLDOUT_SUPPRESSED" } } } }
     }
   ],
   "additionalProperties": false

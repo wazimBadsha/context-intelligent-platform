@@ -115,6 +115,26 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r apps/ml-worker/requirements.txt
 
+      - name: Validate JSON contracts and Draft 2020-12 schemas
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from jsonschema import Draft202012Validator
+
+          schemas = sorted(Path("contracts").glob("*.schema.json"))
+          if not schemas:
+              raise SystemExit("No contracts/*.schema.json files found")
+          for path in schemas:
+              with path.open(encoding="utf-8") as schema_file:
+                  schema = json.load(schema_file)
+              if schema.get("$schema") != "https://json-schema.org/draft/2020-12/schema":
+                  raise SystemExit(f"{path}: expected Draft 2020-12 $schema")
+              Draft202012Validator.check_schema(schema)
+              print(f"VALID {path}")
+          print(f"Validated {len(schemas)} Draft 2020-12 JSON schemas")
+          PY
+
       - name: Generate deterministic synthetic multi-channel dataset as app_user
         run: |
           python db/seeds/synthetic_ecommerce_seed.py \
