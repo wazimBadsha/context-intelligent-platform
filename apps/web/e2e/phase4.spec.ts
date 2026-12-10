@@ -155,12 +155,46 @@ test("CSV ingestion, quarantine, approval, mocked dispatch and tenant isolation"
 
   await page.goto("/copilot");
   await expect(page.getByRole("heading", { name: "Work through a question with evidence." })).toBeVisible();
-  const investigationQuestion = "Review unresolved delivery complaint";
+  const tenantBComplaintEvents = await page.evaluate(async () => {
+    const response = await fetch("/api/backend/context/events?limit=300");
+    if (!response.ok) throw new Error("Tenant B event query returned HTTP " + response.status);
+    const payload = await response.json() as {
+      items: Array<{ id: string; event_type: string; summary_text: string | null }>;
+    };
+    return payload.items
+      .filter((event) => event.event_type === "complaint_opened" ||
+        (event.summary_text ?? "").toLowerCase().includes("complaint"))
+      .map((event) => ({ id: event.id, event_type: event.event_type, summary_text: event.summary_text }));
+  });
+  expect(tenantBComplaintEvents.length, "Tenant B should have synthetic complaint evidence.").toBeGreaterThan(0);
+
+  const investigationQuestion = "complaint";
   await page.getByPlaceholder("For example: Review recent unresolved delivery issues").fill(investigationQuestion);
   await page.getByRole("button", { name: "Create investigation" }).click();
   await expect(page.getByRole("heading", { name: investigationQuestion })).toBeVisible();
   await page.getByRole("button", { name: "Begin investigation" }).click();
+  const investigationResponsePromise = page.waitForResponse((response) =>
+    response.url().includes("/api/backend/copilot/runs/") && response.url().endsWith("/investigate")
+  );
   await page.getByRole("button", { name: "Gather verified events" }).click();
-  await expect(page.getByText("Connected event records were matched to your question. The facts below link to their source events.")).toBeVisible();
+  const investigationResponse = await investigationResponsePromise;
+  const investigationResult = await investigationResponse.json() as {
+    state?: string;
+    observed_facts?: Array<{ event_id: string; fact: string }>;
+    unknown_gaps?: string[];
+    error?: string;
+    message?: string;
+  };
+  expect(
+    investigationResponse.ok(),
+    "Copilot evidence search failed: HTTP " + investigationResponse.status() + " " +
+    JSON.stringify(investigationResult)
+  ).toBe(true);
+  expect(
+    investigationResult.state,
+    "Copilot should ground its answer in Tenant B complaint events. Returned: " +
+    JSON.stringify(investigationResult.unknown_gaps)
+  ).toBe("EVIDENCE_READY");
+  expect(investigationResult.observed_facts?.length ?? 0).toBeGreaterThan(0);
   await expect(page.getByText("Evidence gathered")).toBeVisible();
 });
