@@ -1,4 +1,3 @@
-import pg from "pg";
 import type { Pool } from "pg";
 import { createAppPool, assertAppUserRole } from "../src/db/pool";
 import { LocalS3CompatibleStorage } from "../src/modules/ingestion/storage";

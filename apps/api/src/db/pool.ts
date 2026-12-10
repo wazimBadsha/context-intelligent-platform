@@ -19,9 +19,8 @@ export function createAppPool(
 
 export async function assertAppUserRole(pool: Pool): Promise<void> {
   const result = await pool.query<{ role: string; is_superuser: boolean }>(
-    \`SELECT current_user AS role, COALESCE(rolsuper, false) AS is_superuser
-       FROM pg_roles
-      WHERE rolname = current_user\`
+    "SELECT current_user AS role, COALESCE(rolsuper, false) AS is_superuser " +
+    "FROM pg_roles WHERE rolname = current_user"
   );
   const current = result.rows[0];
 
