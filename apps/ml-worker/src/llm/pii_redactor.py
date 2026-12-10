@@ -6,7 +6,7 @@ from collections.abc import Iterable
 EMAIL_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
 PHONE_RE = re.compile(r"(?<!\w)(?:\+\d{1,3}[\s.-]?)?(?:\(?\d{2,5}\)?[\s.-]?)?\d{3,5}[\s.-]?\d{4}(?!\w)")
 INDIA_PHONE_RE = re.compile(r"(?<!\w)(?:\+91|91|0)?[\s.-]?[6-9]\d{9}(?!\w)")
-ADDRESS_RE = re.compile(r"\b\d{1,5}\s+[A-Za-z0-9.,' -]{2,50}\s(?:road|rd|street|st|lane|ln|avenue|ave|nagar|layout)\b", re.IGNORECASE)
+ADDRESS_RE = re.compile(r"\b\d{1,5}\s+(?:[A-Za-z][A-Za-z.'-]*\s+){0,5}(?:road|rd|street|st|lane|ln|avenue|ave|nagar|layout)\b", re.IGNORECASE)
 BANNED_PROFILING_TERMS = ("anxious", "impatient", "neurotic", "impulsive", "emotional", "temperament", "personality type")
 
 
