@@ -38,7 +38,7 @@ Additional mandatory controls: forced PostgreSQL RLS using non-superuser `app_us
 | 1 | Contracts, messy CSV ingestion/quarantine, identity resolution, DPDP consent/erasure, tenant isolation | **COMPLETE — VALIDATION GATE PASSED** | Six live integration tests passed: forced RLS, HNSW vector isolation, fail-closed context, CSV/XLSX idempotency/quarantine, identity provenance, DPDP audit/erasure, and JWT tenant-claim enforcement |
 | 2 | Three-tier temporal memory, feature generation, strategy routing, evidence/policy engine, PII-safe LLM, 8-state Copilot | **COMPLETE — CI VERIFIED** | CI #56 green: 36/36 Python tests, 7/7 TypeScript integration tests, MyPy clean (18 files), strict TypeScript pass, and all three Draft 2020-12 contract schemas valid against live PostgreSQL 16.16 + pgvector 1.0.0 as `app_user` |
 | 3 | Approval state machine, idempotent Action Gateway, holdout-aware outcome measurement | **COMPLETE — VALIDATION GATE PASSED** | CI #69 green on final implementation head; 4/4 contracts, 12/12 live PostgreSQL API tests, 37/37 Python tests, MyPy clean, strict TypeScript pass; all Phase 3 authorization, dispatch, attribution, RLS and erasure cases passed |
-| 4 | Six-screen Next.js workspace and synthetic multi-channel e-commerce demo | **NOT STARTED — OUT OF SCOPE FOR PR #9** | E2E coverage for Overview, Intelligence, Customers, Context Explorer, Copilot, Connections |
+| 4 | Six-screen Next.js workspace and synthetic multi-channel e-commerce demo | **COMPLETE — FULL MVP DELIVERED; PR #10 READY FOR REVIEW** | Both final-head push and PR CI runs green; 4/4 Draft 2020-12 schemas, 12/12 live PostgreSQL API tests, MyPy clean, 37/37 Python tests, web strict TS/ESLint/UI tests/production build, JWT bundle scan, local bootstrap syntax checks, and full-stack Playwright E2E passed |
 
 ## Phase 0 + Phase 1 implementation files
 
@@ -82,6 +82,22 @@ Additional mandatory controls: forced PostgreSQL RLS using non-superuser `app_us
 | `apps/ml-worker/tests/test_phase3_cooldown.py` | Rejected recommendations remain inside seven-day customer/action cooldown | Passed against live PostgreSQL as `app_user`; existing worker policy cooldown includes REJECTED |
 | `.github/workflows/context-intelligence-ci.yml` | Adds migration 005, Phase 3 tenant fixtures, 4-schema validation and live API/Python gates | [CI run #69](https://github.com/wazimBadSha/context-intelligent-platform/actions/runs/48496312151): **SUCCESS** |
 
+## Phase 4 implementation files
+
+| File / area | Purpose | Current verification |
+|---|---|---|
+| `db/migrations/006_phase4_workspace.sql` | Additive workspace schema for `customers.lifecycle_stage`; derives plain operational lifecycle labels for synthetic scenarios | Applied successfully against live PostgreSQL 16 + pgvector in both final CI events |
+| `apps/api/src/modules/workspace/` | Tenant-scoped overview + attribution, customer directory/timelines, event listing, identity provenance and review, temporal-memory inspection, quarantine and Copilot run listing | Routes require verified JWT actor/tenant; every service query uses `withTenantTransaction`; full-stack E2E workspace API checks returned HTTP 200 |
+| `apps/api/src/modules/ingestion/routes.ts` | CSV/XLSX column preview endpoint to support selectable upload mappings | Playwright upload verified event insertion, duplicate/quarantine summary and row-level quarantine inspection |
+| `apps/api/src/modules/copilot/` | Tenant-scoped text investigation over persisted event facts, preserving exact event IDs/timestamps; no inferred confidence is fabricated | New live PostgreSQL API regression verifies `INVESTIGATING → EVIDENCE_READY` and persisted event citation |
+| `apps/web/src/app/` and `apps/web/src/components/screens/` | Six App Router screens: Overview, Intelligence, Customers, Context Explorer, Copilot and Connections; loading/empty/error states and human-controlled actions | Strict TypeScript, ESLint, 6/6 UI tests and production Next.js build passed |
+| `apps/web/src/styles/tokens.css` and `apps/web/src/app/globals.css` | Locked calm navy / light precision `--ci-*` tokens, Inter Variable + Geist typography, Observed/Inferred/Unknown epistemic styling | UI tests verify required design tokens and evidence sections; production build passed |
+| `apps/web/src/app/api/` and `apps/web/src/lib/demo-session.ts` | Server-side demo JWT session + Next.js BFF; HttpOnly cookie, tenant switch, server-only JWT secret | CI scans `.next/static` and confirms `JWT_SECRET` absent from browser assets; E2E proves Tenant A/B isolation and cross-tenant customer lookup returns 404 |
+| `apps/web/e2e/phase4.spec.ts` | Full-stack Chromium E2E: CSV/quarantine, approval, mocked dispatch, idempotent replay, attribution, tenant isolation, identity decisions and Copilot evidence investigation | Playwright: **1 passed** against live PostgreSQL 16 + pgvector, Fastify API and Next.js web; `app_user` non-superuser |
+| `scripts/demo_bootstrap.sh`, `scripts/phase4_e2e_seed.py`, root `package.json`, `docker-compose.yml` | One-command `npm run demo`; generates local secrets, starts PostgreSQL/Redis/LocalStack, applies migrations 001–006, seeds two synthetic tenants, runs worker and starts API + web | Shell syntax, Python fixture compilation and Compose config validated in CI |
+| `README.md` | Product vision, two-layer architecture, quickstart, RLS/DPDP guarantees, demo tenant switching and synthetic-data disclosure | Quickstart and runtime configuration documented; secrets remain in local `.env` and must not be committed |
+| `.github/workflows/context-intelligence-ci.yml` | Full Phase 0–4 regression and full-stack web/E2E validation | [Final push run #48557144982](https://github.com/wazimBadSha/context-intelligent-platform/actions/runs/48557144982) and [final PR run #48557156847](https://github.com/wazimBadSha/context-intelligent-platform/actions/runs/48557156847): both **SUCCESS** on identical final implementation head `66946f0c9003bacc23c6113907943cc2ff463ba3` |
+
 ## Mandatory acceptance scenarios
 
 1. **Tenant isolation:** Tenant A cannot read Tenant B across tenant-owned tables and HNSW cosine-similarity results. Unset tenant context fails closed. API tenant scope is sourced from a verified HS256 JWT claim; unsigned requests and attempts to override the claim with `x-tenant-id` are rejected. Tests run as `app_user`, not a superuser or table owner. Worker/LLM prompt-context isolation is verified by the Phase 2 worker integration test `test_worker_temporal_memory_recommendations_and_prompt_context_are_tenant_isolated`.
@@ -92,6 +108,10 @@ Additional mandatory controls: forced PostgreSQL RLS using non-superuser `app_us
 6. **Evidence, privacy and Copilot:** exact event IDs are present in evidence; observed/inferred/unknown remain separate; PII redaction and anti-profiling tests pass; all eight Copilot states and transitions are tested.
 7. **DPDP and audit:** revoked consent blocks outreach; erasure scrubs customer, identity, event, recommendation and dispatched outcome PII; approvals, blocked attempts and dispatches are audited; application role cannot UPDATE or DELETE audit rows.
 8. **Phase 3 dispatch security:** only unexpired `APPROVED` / `EDITED_AND_APPROVED` recommendations can dispatch; the gateway rechecks consent while the customer row is locked; tenant-scoped hydrated recipient details never come from caller-provided PII; idempotent replay creates no duplicate outcome/send; customer-less stock checks dispatch only as `internal_task`.
+9. **Six-screen workspace:** every owner-facing screen reads tenant-scoped live APIs and has loading, empty and error states. Intelligence separates Observed Facts, Inferred Signals and Unknown Gaps, excludes holdouts, supports approve/edit/reject and invokes only the mocked Action Gateway.
+10. **Customer and identity governance UI:** directory displays lifecycle and consent state; timeline is cross-channel; revoke/erasure controls are confirmed and audited; proposed identity links can be confirmed/rejected without automatic customer merge.
+11. **Copilot and upload UX:** CSV/XLSX headers are previewed and mapped; quarantine exposes row-level reasons; Copilot renders all eight lifecycle states and investigates only tenant-owned persisted events with exact source event citations.
+12. **Full-stack demo security:** the web browser receives only an HttpOnly session cookie; JWT signing secret is server-only; two separately seeded synthetic tenants are switched via server session; E2E proves cross-tenant record requests fail closed.
 
 ## Phase 0 runtime and Phase 1 validation evidence
 
@@ -129,6 +149,19 @@ Additional mandatory controls: forced PostgreSQL RLS using non-superuser `app_us
 - Tenant isolation: Tenant A cannot inspect, approve, execute, create/read outcomes or read Tenant B attribution; worker cooldown uses live PostgreSQL under `app_user`.
 - DPDP: PII hydrated into `action_outcomes.dispatched_payload` is scrubbed after customer erasure, alongside customers, identity links, events and recommendations.
 
+## Phase 4 runtime and integration evidence
+
+- Final Phase 4 head before tracker-only documentation commit: `66946f0c9003bacc23c6113907943cc2ff463ba3`.
+- Push-triggered full-stack CI [run #48557144982](https://github.com/wazimBadSha/context-intelligent-platform/actions/runs/48557144982): **SUCCESS**. Pull-request-triggered full-stack CI [run #48557156847](https://github.com/wazimBadSha/context-intelligent-platform/actions/runs/48557156847): **SUCCESS**. Both runs tested the exact same head SHA; every workflow step passed.
+- Runtime: live PostgreSQL 16 + pgvector; database connection and API assertions use non-superuser `app_user`. Migrations 001–006 applied; LocalStack S3 started; both 100-customer synthetic tenants seeded independently and the Python intelligence pipeline executed for both.
+- Contracts: fast JSON/AJV and independent Python Draft 2020-12 validator passed **4/4** schemas.
+- API: **12/12** integration tests passed against live PostgreSQL, including the added tenant-scoped Copilot investigation regression. Copilot investigation verified `INVESTIGATING → EVIDENCE_READY` and preserved the exact persisted source event ID.
+- Python: **37 passed, 0 failed**; MyPy reported no issues in 18 source files.
+- Web quality gates: strict TypeScript passed; ESLint passed; Vitest UI suite **6/6 passed**; Next.js production build passed. The UI suite covers six App Router screens, API/loading/empty/error wiring, Observed/Inferred/Unknown rendering, all eight Copilot states, required `--ci-*` tokens and the server-only session boundary.
+- Security/setup: production browser bundle scan verified the actual `JWT_SECRET` value is absent from `.next/static`; bootstrap Bash syntax and Phase 4 Python fixture compilation passed; Docker Compose config validation passed.
+- Full-stack E2E: **1 Playwright test passed** against the real API, Next.js server and PostgreSQL 16 + pgvector as `app_user`. It covers CSV upload/column mapping/quarantine, approval, mocked `MOCK_SENT` dispatch, idempotent replay, outcome measurement/overview, Tenant A vs Tenant B isolation (including cross-tenant 404), identity confirm/reject, tenant-scoped workspace endpoints, and Copilot evidence investigation.
+- Demo/session boundary: `DEMO_MODE=true` required for the demo session, tenant identifiers are restricted to two configured UUIDs, JWTs are created server-side and stored in an HttpOnly cookie, and the browser never receives the signing secret. All customer/event/outcome values remain synthetic.
+
 ## Migration and CI evidence
 
 - 2026-12-10: Migration PR [#1](https://github.com/wazimBadsha/context-intelligent-platform/pull/1) merged into `main`.
@@ -147,4 +180,4 @@ The misplaced project files and temporary workflow were removed from `airtag-net
 
 ## Next action
 
-Phase 0 through Phase 3 validation gates are complete for the requested scope. Phase 3 is submitted for review in its own pull request; **do not merge the Phase 3 PR and do not start Phase 4 (Next.js UI) in this iteration.**
+Phase 0 through Phase 4 validation gates are complete. Phase 4 is delivered in [PR #10](https://github.com/wazimBadSha/context-intelligent-platform/pull/10) and is ready for review. **Do not auto-merge PR #10.** The final verified push and PR CI runs are linked above; both passed on the same implementation head before this tracker-only commit. Any change to the tracker commit itself must pass the full workflow again before PR #10 is considered fully green.
