@@ -10,7 +10,7 @@ import { Badge, EmptyState, ErrorState, EvidenceSections, formatDate, LoadingSta
 import { CopilotStateBoard, STATE_LABELS } from "../copilot-state-board";
 
 export function CopilotScreen() {
-  const { ready, revision } = useWorkspace();
+  const { ready, revision, actorId } = useWorkspace();
   const [runs, setRuns] = useState<CopilotRun[]>([]);
   const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -116,7 +116,7 @@ export function CopilotScreen() {
         method: "POST",
         body: jsonBody({
           recommendation_id: selected.recommendation_id,
-          reviewer_id: "demo-owner",
+          reviewer_id: actorId,
           decision: "APPROVED"
         })
       });

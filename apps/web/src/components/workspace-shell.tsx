@@ -9,6 +9,7 @@ type WorkspaceContextValue = {
   ready: boolean;
   tenant: TenantKey;
   tenantLabel: string;
+  actorId: string;
   revision: number;
   error: string | null;
   switchTenant: (tenant: TenantKey) => Promise<void>;
@@ -34,6 +35,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [tenant, setTenant] = useState<TenantKey>("A");
   const [tenantLabel, setTenantLabel] = useState("Synthetic Store A");
+  const [actorId, setActorId] = useState("demo-owner");
   const [ready, setReady] = useState(false);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -46,10 +48,11 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ tenant: nextTenant })
       });
-      const result = await response.json() as { tenant?: TenantKey; label?: string; message?: string; error?: string };
+      const result = await response.json() as { tenant?: TenantKey; label?: string; actorId?: string; message?: string; error?: string };
       if (!response.ok) throw new Error(result.message ?? result.error ?? "Could not open the selected demo workspace.");
       setTenant(nextTenant);
       setTenantLabel(result.label ?? (nextTenant === "A" ? "Synthetic Store A" : "Synthetic Store B"));
+      setActorId(result.actorId ?? "demo-owner");
       setReady(true);
       setRevision((current) => current + 1);
     } catch (caught) {
@@ -61,8 +64,8 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   useEffect(() => { void switchTenant("A"); }, [switchTenant]);
 
   const context = useMemo(
-    () => ({ ready, tenant, tenantLabel, revision, error, switchTenant }),
-    [ready, tenant, tenantLabel, revision, error, switchTenant]
+    () => ({ ready, tenant, tenantLabel, actorId, revision, error, switchTenant }),
+    [ready, tenant, tenantLabel, actorId, revision, error, switchTenant]
   );
 
   return (

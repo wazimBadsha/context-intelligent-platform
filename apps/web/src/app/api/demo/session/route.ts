@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import {
-  createDemoSessionJwt, DEMO_COOKIE_NAME, isDemoModeEnabled, resolveDemoTenant
+  createDemoSessionJwt, DEMO_COOKIE_NAME, getDemoActorId, isDemoModeEnabled, resolveDemoTenant
 } from "../../../../lib/demo-session";
 
 export const dynamic = "force-dynamic";
@@ -12,8 +12,9 @@ export async function POST(request: Request) {
   try {
     const body = await request.json() as { tenant?: unknown };
     const tenant = resolveDemoTenant(body.tenant);
+    const actorId = getDemoActorId();
     const token = createDemoSessionJwt(tenant.id);
-    const response = NextResponse.json({ tenant: tenant.key, label: tenant.label });
+    const response = NextResponse.json({ tenant: tenant.key, label: tenant.label, actorId });
     response.cookies.set(DEMO_COOKIE_NAME, token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",

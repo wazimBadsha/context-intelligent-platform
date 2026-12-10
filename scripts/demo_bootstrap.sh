@@ -8,6 +8,7 @@ command -v docker >/dev/null || { echo "Docker is required." >&2; exit 1; }
 command -v node >/dev/null || { echo "Node.js 22+ is required." >&2; exit 1; }
 command -v npm >/dev/null || { echo "npm is required." >&2; exit 1; }
 command -v python3 >/dev/null || { echo "Python 3 is required." >&2; exit 1; }
+command -v curl >/dev/null || { echo "curl is required." >&2; exit 1; }
 node -e 'const major = Number(process.versions.node.split(".")[0]); if (major < 22) process.exit(1)' || {
   echo "Node.js 22 or later is required." >&2; exit 1;
 }
@@ -51,7 +52,6 @@ source .env
 set +a
 
 export APP_DATABASE_URL="postgresql://app_user:${APP_USER_PASSWORD}@127.0.0.1:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-context_intelligence}"
-export ADMIN_DATABASE_URL="postgresql://${POSTGRES_ADMIN_USER:-postgres}:${POSTGRES_ADMIN_PASSWORD}@127.0.0.1:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-context_intelligence}"
 export S3_ENDPOINT="http://127.0.0.1:${LOCALSTACK_PORT:-4566}"
 export AWS_ACCESS_KEY_ID="${AWS_ACCESS_KEY_ID:-test}"
 export AWS_SECRET_ACCESS_KEY="${AWS_SECRET_ACCESS_KEY:-test}"
@@ -64,6 +64,13 @@ export DEMO_TENANT_B_ID="${DEMO_TENANT_B_ID:-20000000-0000-4000-8000-00000000000
 export DEMO_ACTOR_ID="${DEMO_ACTOR_ID:-demo-owner}"
 
 docker compose up -d postgres redis localstack
+
+db_admin() {
+  docker compose exec -T postgres psql --set=ON_ERROR_STOP=1 \
+    --username "${POSTGRES_ADMIN_USER:-postgres}" \
+    --dbname "${POSTGRES_DB:-context_intelligence}" "$@"
+}
+
 for attempt in $(seq 1 90); do
   if docker compose exec -T postgres pg_isready -U "${POSTGRES_ADMIN_USER:-postgres}" -d "${POSTGRES_DB:-context_intelligence}" >/dev/null 2>&1; then
     break
@@ -76,14 +83,14 @@ for attempt in $(seq 1 90); do
   sleep 2
 done
 
-if [[ -z "$(psql "$ADMIN_DATABASE_URL" -Atqc "SELECT to_regclass('public.tenants')")" ]]; then
-  psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/001_initial_schema.sql
-  psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/002_rls_policies.sql
-  psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/003_phase1_governance.sql
+if [[ -z "$(db_admin -Atqc "SELECT to_regclass('public.tenants')")" ]]; then
+  db_admin -f /docker-entrypoint-initdb.d/10-initial-schema.sql
+  db_admin -f /docker-entrypoint-initdb.d/20-rls-policies.sql
+  db_admin -f /docker-entrypoint-initdb.d/30-phase1-governance.sql
 fi
-psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/004_phase2_intelligence.sql
-psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/005_phase3_action_gateway.sql
-psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 <<SQL
+db_admin -f /docker-entrypoint-initdb.d/40-phase2-intelligence.sql
+db_admin -f /docker-entrypoint-initdb.d/50-phase3-action-gateway.sql
+db_admin <<SQL
 ALTER ROLE app_user WITH LOGIN PASSWORD '${APP_USER_PASSWORD}';
 INSERT INTO tenants (id, name, vertical) VALUES
   ('${DEMO_TENANT_A_ID}', 'Synthetic Store A', 'ecommerce'),

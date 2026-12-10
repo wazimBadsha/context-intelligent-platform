@@ -27,6 +27,12 @@ export function isDemoModeEnabled(): boolean {
   return process.env.DEMO_MODE === "true";
 }
 
+export function getDemoActorId(): string {
+  const actorId = (process.env.DEMO_ACTOR_ID ?? "demo-owner").trim();
+  if (!actorId || actorId.length > 128) throw new Error("DEMO_ACTOR_ID must contain 1-128 characters.");
+  return actorId;
+}
+
 export function createDemoSessionJwt(tenantId: string): string {
   const secret = process.env.JWT_SECRET;
   if (!secret || Buffer.byteLength(secret, "utf8") < 32) {
@@ -36,7 +42,7 @@ export function createDemoSessionJwt(tenantId: string): string {
   const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
   const payload = Buffer.from(JSON.stringify({
     tenant_id: tenantId,
-    sub: process.env.DEMO_ACTOR_ID ?? "demo-owner",
+    sub: getDemoActorId(),
     iat: now,
     exp: now + 3600
   })).toString("base64url");

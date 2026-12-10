@@ -9,7 +9,7 @@ import { Badge, ConfidenceBadge, EmptyState, ErrorState, EvidenceSections, forma
 type LocalRecommendation = Recommendation & { localStatus?: string; dispatchMessage?: string };
 
 export function IntelligenceScreen() {
-  const { ready, revision } = useWorkspace();
+  const { ready, revision, actorId } = useWorkspace();
   const [items, setItems] = useState<LocalRecommendation[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +43,7 @@ export function IntelligenceScreen() {
     try {
       const body: Record<string, unknown> = {
         recommendation_id: item.id,
-        reviewer_id: "demo-owner",
+        reviewer_id: actorId,
         decision
       };
       if (decision === "EDITED_AND_APPROVED") {
