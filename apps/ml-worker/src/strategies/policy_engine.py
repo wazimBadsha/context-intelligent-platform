@@ -26,6 +26,13 @@ COOLDOWN_STATUSES = [
     "REJECTED", "HOLDOUT_SUPPRESSED",
 ]
 
+def _count_query(connection: Connection[Any], sql: str, tenant_id: str) -> int:
+    row = connection.execute(sql, (tenant_id,)).fetchone()
+    if row is None:
+        raise RuntimeError("Count query returned no row.")
+    return int(row["count"])
+
+
 
 def is_deterministic_holdout(tenant_id: str, customer_id: str, action_type: str) -> bool:
     digest = hashlib.sha256((tenant_id + ":" + customer_id + ":" + action_type).encode("utf-8")).digest()
@@ -264,22 +271,26 @@ def generate_tenant_recommendations(
 
     customer_features = generate_customer_features(connection, tenant_id, reference_time)
     sku_features = generate_sku_features(connection, tenant_id)
-    total_orders = int(connection.execute(
-        "SELECT COUNT(*) FROM events WHERE tenant_id = %s AND event_type = 'order_placed'",
-        (tenant_id,),
-    ).fetchone()["count"])
-    total_customers = int(connection.execute(
-        "SELECT COUNT(*) FROM customers WHERE tenant_id = %s", (tenant_id,)
-    ).fetchone()["count"])
-    labeled = int(connection.execute(
+    total_orders = _count_query(
+        connection,
+        "SELECT COUNT(*) AS count FROM events WHERE tenant_id = %s AND event_type = 'order_placed'",
+        tenant_id,
+    )
+    total_customers = _count_query(
+        connection,
+        "SELECT COUNT(*) AS count FROM customers WHERE tenant_id = %s",
+        tenant_id,
+    )
+    labeled = _count_query(
+        connection,
         """
-        SELECT COUNT(*) FROM action_outcomes
+        SELECT COUNT(*) AS count FROM action_outcomes
         WHERE tenant_id = %s
           AND attribution_type = 'INTERVENTION'
           AND outcome_status IN ('CONVERTED', 'REPLIED', 'NO_RESPONSE', 'NEGATIVE')
         """,
-        (tenant_id,),
-    ).fetchone()["count"])
+        tenant_id,
+    )
     maturity = TenantMaturityProfile(tenant_id, total_customers, total_orders, labeled)
     candidates = generate_rule_candidates(
         customer_features.to_dict(orient="records"),
