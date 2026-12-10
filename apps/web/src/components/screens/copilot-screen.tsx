@@ -157,7 +157,7 @@ export function CopilotScreen() {
                 <div className="state-grid">
                   <CopilotStateBoard current={selected.state} />
                 </div>
-                <div className="inline-meta" style={{ marginTop: 13 }}><Badge tone="inferred">Current step</Badge><strong>{stateLabels[selected.state]}</strong><span>{selected.confidence === null ? "Confidence not calculated" : "Confidence " + Math.round(selected.confidence * 100) + "%"}</span></div>
+                <div className="inline-meta" style={{ marginTop: 13 }}><Badge tone="inferred">Current step</Badge><strong>{STATE_LABELS[selected.state]}</strong><span>{selected.confidence === null ? "Confidence not calculated" : "Confidence " + Math.round(selected.confidence * 100) + "%"}</span></div>
                 {selected.observed_facts.length || selected.inferred_signals.length || selected.unknown_gaps.length ? (
                   <EvidenceSections observed={selected.observed_facts} inferred={selected.inferred_signals} unknown={selected.unknown_gaps} />
                 ) : <div className="small muted" style={{ marginTop: 14 }}>No evidence has been attached yet.</div>}
