@@ -269,13 +269,17 @@ export async function investigateCopilotRun(
     }
 
     const next: CopilotRunContract = {
-      ...current,
+      tenant_id: current.tenant_id,
+      customer_id: current.customer_id,
+      initiated_by: current.initiated_by,
+      query_text: current.query_text,
       state: nextState,
       clarification_prompt: null,
       observed_facts: facts,
       inferred_signals: [],
       unknown_gaps: gaps,
       confidence: null,
+      recommendation_id: current.recommendation_id,
       error_detail: null
     };
     assertContract(next);
