@@ -66,6 +66,7 @@ jobs:
       - name: Provision the non-superuser app_user role
         env:
           PGHOST: 127.0.0.1
+          PGPASSWORD: postgres
           POSTGRES_USER: postgres
           POSTGRES_DB: context_intelligence
           POSTGRES_PASSWORD: postgres
