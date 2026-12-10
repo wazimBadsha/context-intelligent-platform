@@ -14,11 +14,13 @@ services:
       - ./db/migrations/001_initial_schema.sql:/docker-entrypoint-initdb.d/10-initial-schema.sql:ro
       - ./db/migrations/002_rls_policies.sql:/docker-entrypoint-initdb.d/20-rls-policies.sql:ro
       - ./db/migrations/003_phase1_governance.sql:/docker-entrypoint-initdb.d/30-phase1-governance.sql:ro
+      - ./db/migrations/004_phase2_intelligence.sql:/docker-entrypoint-initdb.d/40-phase2-intelligence.sql:ro
+      - ./db/migrations/005_phase3_action_gateway.sql:/docker-entrypoint-initdb.d/50-phase3-action-gateway.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_ADMIN_USER:-postgres} -d ${POSTGRES_DB:-context_intelligence}"]
       interval: 5s
       timeout: 3s
-      retries: 20
+      retries: 30
   redis:
     image: redis:7-alpine
     restart: unless-stopped

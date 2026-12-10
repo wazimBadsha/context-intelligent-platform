@@ -49,8 +49,10 @@ export function OverviewScreen() {
             </Panel>
             <Panel title="Outcome measurement" subtitle="Fourteen-day results are kept separate for actions and the comparison group.">
               <div className="grid grid-2">
-                <div><div className="stat-label">Actions</div><div className="stat-value">{formatPercent(summary.attribution.intervention.conversion_rate)}</div><div className="stat-note">{summary.attribution.intervention.conversion_count} recorded conversions / {summary.attribution.intervention.total_records} actions</div></div>
-                <div><div className="stat-label">Comparison group</div><div className="stat-value">{formatPercent(summary.attribution.holdout_control.conversion_rate)}</div><div className="stat-note">{summary.attribution.holdout_control.conversion_count} recorded conversions / {summary.attribution.holdout_control.total_records} controls</div></div>
+                <div><div className="stat-label">Actions</div><div className="stat-value">{formatPercent(summary.attribution.intervention.conversion_rate)}</div><div className="stat-note">{summary.attribution.intervention.conversion_count} conversions / {summary.attribution.intervention.measured_records} measured actions</div>
+                <div className="stat-note">{summary.attribution.intervention.pending_records} awaiting the full 14-day window</div></div>
+                <div><div className="stat-label">Comparison group</div><div className="stat-value">{formatPercent(summary.attribution.holdout_control.conversion_rate)}</div><div className="stat-note">{summary.attribution.holdout_control.conversion_count} conversions / {summary.attribution.holdout_control.measured_records} measured controls</div>
+                <div className="stat-note">{summary.attribution.holdout_control.pending_records} awaiting the full 14-day window</div></div>
               </div>
               <div style={{ marginTop: 15, paddingTop: 13, borderTop: "1px solid var(--ci-border-subtle)" }}>
                 <div className="risk-line"><strong>Difference in conversion rates</strong><Badge tone="neutral">{(summary.attribution.incremental_conversion_lift * 100).toFixed(1)} pts</Badge></div>

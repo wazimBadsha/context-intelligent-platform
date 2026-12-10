@@ -26,29 +26,35 @@ export async function getWorkspaceOverview(pool: Pool, tenantId: string) {
 
     const attribution = await client.query<{
       attribution_type: "INTERVENTION" | "HOLDOUT_CONTROL";
-      total_records: string; conversion_count: string; reply_count: string; attributed_revenue: string;
+      total_records: string; measured_records: string; pending_records: string;
+      conversion_count: string; reply_count: string; attributed_revenue: string;
     }>(
       "SELECT attribution_type, COUNT(*)::text AS total_records, " +
+      "COUNT(*) FILTER (WHERE outcome_status <> 'PENDING')::text AS measured_records, " +
+      "COUNT(*) FILTER (WHERE outcome_status = 'PENDING')::text AS pending_records, " +
       "COUNT(*) FILTER (WHERE outcome_status = 'CONVERTED')::text AS conversion_count, " +
       "COUNT(*) FILTER (WHERE reply_observed = TRUE OR outcome_status = 'REPLIED')::text AS reply_count, " +
-      "COALESCE(SUM(attributed_revenue), 0)::text AS attributed_revenue " +
+      "COALESCE(SUM(attributed_revenue) FILTER (WHERE outcome_status <> 'PENDING'), 0)::text AS attributed_revenue " +
       "FROM action_outcomes WHERE tenant_id = $1 GROUP BY attribution_type",
       [tenantId]
     );
 
     const blank = () => ({
-      total_records: 0, conversion_count: 0, conversion_rate: 0,
+      total_records: 0, measured_records: 0, pending_records: 0,
+      conversion_count: 0, conversion_rate: 0,
       reply_count: 0, reply_rate: 0, attributed_revenue: 0
     });
     const metrics = { INTERVENTION: blank(), HOLDOUT_CONTROL: blank() };
     for (const row of attribution.rows) {
       const metric = metrics[row.attribution_type];
       metric.total_records = Number(row.total_records);
+      metric.measured_records = Number(row.measured_records);
+      metric.pending_records = Number(row.pending_records);
       metric.conversion_count = Number(row.conversion_count);
       metric.reply_count = Number(row.reply_count);
       metric.attributed_revenue = Number(row.attributed_revenue);
-      metric.conversion_rate = metric.total_records ? metric.conversion_count / metric.total_records : 0;
-      metric.reply_rate = metric.total_records ? metric.reply_count / metric.total_records : 0;
+      metric.conversion_rate = metric.measured_records ? metric.conversion_count / metric.measured_records : 0;
+      metric.reply_rate = metric.measured_records ? metric.reply_count / metric.measured_records : 0;
     }
 
     const values = counts.rows[0];

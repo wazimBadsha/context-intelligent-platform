@@ -69,6 +69,8 @@ export interface OverviewSummary {
 }
 export interface AttributionMetric {
   total_records: number;
+  measured_records: number;
+  pending_records: number;
   conversion_count: number;
   conversion_rate: number;
   reply_count: number;

@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { DEMO_COOKIE_NAME } from "../../../../lib/demo-session";
+import { DEMO_COOKIE_NAME, isDemoModeEnabled } from "../../../../lib/demo-session";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -8,6 +8,7 @@ export const runtime = "nodejs";
 type RouteContext = { params: Promise<{ path: string[] }> };
 
 async function proxy(request: Request, context: RouteContext): Promise<Response> {
+  if (!isDemoModeEnabled()) return NextResponse.json({ error: "DEMO_MODE_DISABLED" }, { status: 404 });
   const cookieStore = await cookies();
   const token = cookieStore.get(DEMO_COOKIE_NAME)?.value;
   if (!token) return NextResponse.json({ error: "DEMO_SESSION_REQUIRED" }, { status: 401 });

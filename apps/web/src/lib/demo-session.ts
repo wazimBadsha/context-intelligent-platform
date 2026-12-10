@@ -1,3 +1,4 @@
+import "server-only";
 import { createHmac } from "node:crypto";
 
 export const DEMO_COOKIE_NAME = "ci_demo_session";

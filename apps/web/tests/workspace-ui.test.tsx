@@ -62,9 +62,9 @@ describe("six live workspace routes", () => {
   it("wires each screen to API data and loading, empty and error handling", () => {
     const sources = routes.map((route) => {
       const page = readFileSync(resolve(root, "src/app", route, "page.tsx"), "utf8");
-      const componentPath = page.match(/from ["']([^"']*screens/[^"']+)["']/)?.[1];
-      expect(componentPath, route + " page screen import").toBeTruthy();
-      const sourcePath = resolve(root, "src/app", route, componentPath as string + ".tsx");
+      const componentPath = page.match(/from\\s+["']([^"']+)["']/)?.[1];
+      if (!componentPath) throw new Error(route + " page is missing its screen component import.");
+      const sourcePath = resolve(root, "src/app", route, componentPath + ".tsx");
       const componentSource = readFileSync(sourcePath, "utf8");
       expect(componentSource).toContain("apiFetch");
       expect(componentSource).toContain("LoadingState");

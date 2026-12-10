@@ -7,8 +7,9 @@
     "build": "next build",
     "start": "next start -p 3001",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint src tests --max-warnings=0",
+    "lint": "eslint src tests e2e playwright.config.ts --max-warnings=0",
     "test": "vitest run",
+    "e2e": "playwright test",
     "check": "npm run typecheck && npm run lint && npm test && npm run build"
   },
   "dependencies": {
@@ -19,6 +20,7 @@
     "react-dom": "19.2.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.57.0",
     "@testing-library/jest-dom": "6.9.1",
     "@testing-library/react": "16.3.0",
     "@types/node": "22.19.1",

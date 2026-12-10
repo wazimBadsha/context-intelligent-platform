@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { apiFetch, jsonBody } from "../../lib/api";
-import type { ApiList, CopilotRun, Recommendation, WorkspaceEvent } from "../../lib/types";
+import type { ApiList, CopilotRun, Recommendation } from "../../lib/types";
 import { useWorkspace } from "../workspace-shell";
 import { Badge, EmptyState, ErrorState, EvidenceSections, formatDate, LoadingState, PageHeading, Panel, StatusLine } from "../ui";
 
@@ -75,25 +75,13 @@ export function CopilotScreen() {
     if (!selected) return;
     setBusy(true); setNotice(null);
     try {
-      const events = await apiFetch<ApiList<WorkspaceEvent>>("/context/events?limit=5");
-      const facts = events.items.slice(0, 4).map((event) => ({
-        event_id: event.id,
-        fact: event.summary_text ?? event.event_type.replaceAll("_", " "),
-        occurred_at: event.occurred_at
-      }));
-      if (!facts.length) {
-        setNotice("There are no verified events to support this investigation yet. Connect or upload data first.");
-        return;
-      }
-      await advance("EVIDENCE_READY", {
-        observed_facts: facts,
-        inferred_signals: [{
-          hypothesis: "The selected events may be relevant to the question. A person should review the source records before acting.",
-          confidence: 0.68
-        }],
-        unknown_gaps: ["Other channels or offline activity may not be connected.", "This investigation has not verified the full customer history."],
-        confidence: 0.68
+      const result = await apiFetch<CopilotRun>("/copilot/runs/" + selected.id + "/investigate", {
+        method: "POST"
       });
+      setRuns((current) => current.map((run) => run.id === selected.id ? { ...run, ...result } : run));
+      setNotice(result.state === "EVIDENCE_READY"
+        ? "Connected event records were matched to your question. The facts below link to their source events."
+        : "No sufficiently relevant event was found. The investigation needs more specific information.");
     } catch (caught) { setNotice(caught instanceof Error ? caught.message : "Evidence could not be gathered."); }
     finally { setBusy(false); }
   }
@@ -169,7 +157,7 @@ export function CopilotScreen() {
                 <div className="state-grid">
                   <CopilotStateBoard current={selected.state} />
                 </div>
-                <div className="inline-meta" style={{ marginTop: 13 }}><Badge tone="inferred">Current step</Badge><strong>{stateLabels[selected.state]}</strong><span>Confidence {selected.confidence === null ? "not rated" : Math.round(selected.confidence * 100) + "%"}</span></div>
+                <div className="inline-meta" style={{ marginTop: 13 }}><Badge tone="inferred">Current step</Badge><strong>{stateLabels[selected.state]}</strong><span>{selected.confidence === null ? "Confidence not calculated" : "Confidence " + Math.round(selected.confidence * 100) + "%"}</span></div>
                 {selected.observed_facts.length || selected.inferred_signals.length || selected.unknown_gaps.length ? (
                   <EvidenceSections observed={selected.observed_facts} inferred={selected.inferred_signals} unknown={selected.unknown_gaps} />
                 ) : <div className="small muted" style={{ marginTop: 14 }}>No evidence has been attached yet.</div>}
@@ -184,7 +172,7 @@ export function CopilotScreen() {
                   <div className="button-row" style={{ marginTop: 14 }}>
                     <button className="button" disabled={busy} onClick={() => void gatherEvidence()}>Gather verified events</button>
                     <button className="button secondary" disabled={busy} onClick={() => void advance("CLARIFICATION_REQUIRED", { clarification_prompt: "Which customer, order or time period should be included?" })}>Ask for clarification</button>
-                    <button className="button secondary" disabled={busy} onClick={() => void advance("LOW_CONFIDENCE", { confidence: 0.3, unknown_gaps: ["There is not enough verified information to support a clear next step."] })}>Mark as low support</button>
+                    <button className="button secondary" disabled={busy} onClick={() => void advance("LOW_CONFIDENCE", { confidence: null, unknown_gaps: ["The available information has not been verified as sufficient for a recommendation."] })}>Mark evidence insufficient</button>
                     <button className="button danger" disabled={busy} onClick={() => void advance("FAILED", { error_detail: "The investigation could not be completed with the available records." })}>Mark failed</button>
                   </div>
                 ) : null}

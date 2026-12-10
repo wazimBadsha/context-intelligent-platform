@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import {
-  advanceCopilotRun, clarifyCopilotRun, CopilotOwnershipError, CopilotRunNotFoundError,
+  advanceCopilotRun, clarifyCopilotRun, investigateCopilotRun, CopilotOwnershipError, CopilotRunNotFoundError,
   createCopilotRun, inspectCopilotRun, InvalidCopilotContractError,
   InvalidCopilotTransitionError, type CopilotAdvanceInput
 } from "./service";
@@ -39,6 +39,19 @@ export function registerCopilotRoutes(app: FastifyInstance, pool: Pool): void {
     if (!params.runId || !UUID_PATTERN.test(params.runId)) return reply.code(400).send({ error: "INVALID_RUN_ID" });
     try { return reply.code(200).send(await inspectCopilotRun(pool, tenantId, params.runId)); }
     catch (error) { return mapError(error, reply); }
+  });
+
+  app.post("/copilot/runs/:runId/investigate", async (request, reply) => {
+    const tenantId = request.tenantId;
+    const actorId = request.actorId;
+    const params = request.params as { runId?: string };
+    if (!tenantId || !actorId) return reply.code(401).send({ error: "AUTHENTICATION_REQUIRED" });
+    if (!params.runId || !UUID_PATTERN.test(params.runId)) return reply.code(400).send({ error: "INVALID_RUN_ID" });
+    try {
+      return reply.code(200).send(await investigateCopilotRun(pool, tenantId, actorId, params.runId));
+    } catch (error) {
+      return mapError(error, reply);
+    }
   });
 
   app.post("/copilot/runs/:runId/clarify", async (request, reply) => {

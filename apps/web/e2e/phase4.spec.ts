@@ -1,0 +1,138 @@
+import { expect, test } from "@playwright/test";
+
+test.describe.configure({ mode: "serial" });
+
+test("CSV ingestion, quarantine, approval, mocked dispatch and tenant isolation", async ({ page }) => {
+  await page.goto("/connections");
+  await expect(page.getByText("Synthetic Demo Data")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Bring your existing data together." })).toBeVisible();
+
+  const eventId = "phase4-e2e-" + Date.now();
+  const csv = [
+    "event_id,event_type,occurred_at,email,phone,customer_name,amount",
+    eventId + ",order_placed,2026-12-10T10:00:00Z,phase4-upload@example.invalid,+919876543210,Phase Four Upload,199.50",
+    "phase4-invalid-" + Date.now() + ",not_a_supported_event,not-a-date,,,,"
+  ].join("\n");
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "phase4-e2e.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(csv, "utf8")
+  });
+  await page.getByRole("button", { name: "Upload and validate" }).click();
+  await expect(page.getByText(/Upload processed\./)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Inserted", { exact: true })).toBeVisible();
+  await expect(page.getByText("Quarantined", { exact: true })).toBeVisible();
+
+  await page.goto("/intelligence");
+  await expect(page.getByRole("heading", { name: "Review the next useful action." })).toBeVisible();
+  const demoRecommendationId = await page.evaluate(async () => {
+    const response = await fetch("/api/backend/recommendations?limit=100");
+    const result = await response.json() as { items: Array<{ id: string; title: string }> };
+    return result.items.find((item) => item.title === "Phase 4 E2E demo follow-up")?.id ?? null;
+  });
+  expect(demoRecommendationId).toBeTruthy();
+  const demoRecommendation = page.locator(".list-card").filter({ hasText: "Phase 4 E2E demo follow-up" });
+  const approveButton = demoRecommendation.getByRole("button", { name: "Approve", exact: true });
+  await expect(approveButton).toBeVisible({ timeout: 30_000 });
+  await approveButton.click();
+  await expect(page.getByText("Approval recorded. You can now run the mocked action.")).toBeVisible();
+  const dispatchButton = demoRecommendation.getByRole("button", { name: "Dispatch (Mocked Gateway)" });
+  await expect(dispatchButton).toBeVisible();
+  await dispatchButton.click();
+  await expect(page.getByText("Mocked action recorded successfully.")).toBeVisible();
+
+  const replay = await page.evaluate(async (recommendationId) => {
+    if (!recommendationId) throw new Error("The Phase 4 recommendation ID is missing.");
+    const key = "phase4-e2e-replay-" + Date.now();
+    const execute = async () => {
+      const response = await fetch("/api/backend/recommendations/" + recommendationId + "/execute", {
+        method: "POST",
+        headers: { "idempotency-key": key }
+      });
+      return { status: response.status, body: await response.json() as { id?: string; idempotent_replay?: boolean } };
+    };
+    return { first: await execute(), second: await execute() };
+  }, demoRecommendationId);
+  expect(replay.first.status).toBe(200);
+  expect(replay.second.status).toBe(200);
+  expect(replay.first.body.idempotent_replay).toBe(true);
+  expect(replay.second.body.idempotent_replay).toBe(true);
+  expect(replay.first.body.id).toBe(replay.second.body.id);
+
+  const measure = await page.evaluate(async () => {
+    const response = await fetch("/api/backend/actions/outcomes/measure", { method: "POST" });
+    return { status: response.status, body: await response.json() as Record<string, unknown> };
+  });
+  expect(measure.status).toBe(200);
+
+  await page.goto("/overview");
+  await expect(page.getByRole("heading", { name: "A clear view of what needs attention." })).toBeVisible();
+  await expect(page.getByText(/awaiting the full 14-day window/).first()).toBeVisible();
+  const tenantAIds = await page.evaluate(async () => {
+    const response = await fetch("/api/backend/customers?limit=5");
+    if (!response.ok) throw new Error("Tenant A customer request failed.");
+    const payload = await response.json() as { items: Array<{ id: string }> };
+    return payload.items.map((item) => item.id);
+  });
+  expect(tenantAIds.length).toBeGreaterThan(0);
+
+  await page.getByLabel("Switch synthetic tenant").selectOption("B");
+  await expect(page.getByText("Synthetic Store B")).toBeVisible();
+  const tenantBIds = await page.evaluate(async () => {
+    const response = await fetch("/api/backend/customers?limit=5");
+    if (!response.ok) throw new Error("Tenant B customer request failed.");
+    const payload = await response.json() as { items: Array<{ id: string }> };
+    return payload.items.map((item) => item.id);
+  });
+  expect(tenantBIds.length).toBeGreaterThan(0);
+  expect(tenantBIds.some((id) => tenantAIds.includes(id))).toBe(false);
+
+  const crossTenantProbe = await page.evaluate(async (customerId) => {
+    const response = await fetch("/api/backend/customers/" + customerId + "/timeline");
+    return response.status;
+  }, tenantAIds[0]);
+  expect(crossTenantProbe).toBe(404);
+
+  await page.goto("/customers");
+  await expect(page.getByRole("heading", { name: "One customer view across channels." })).toBeVisible();
+  await expect(page.getByText("Customer directory")).toBeVisible();
+
+  await page.goto("/context-explorer");
+  await expect(page.getByRole("heading", { name: "Explore the context behind each decision." })).toBeVisible();
+  await expect(page.getByText("Identity review queue")).toBeVisible();
+  await page.getByRole("button", { name: "Confirm identifier" }).first().click();
+  await expect(page.getByText(/No customer merge was performed/)).toBeVisible();
+  await page.getByRole("button", { name: "Reject", exact: true }).first().click();
+  await expect(page.getByText("The proposed identifier was rejected.")).toBeVisible();
+
+  const workspaceEndpoints = await page.evaluate(async () => {
+    const paths = [
+      "/overview/summary",
+      "/customers?limit=5",
+      "/context/events?limit=5",
+      "/context/identity-links?status=PROPOSED",
+      "/context/memory",
+      "/ingestion/quarantine?limit=5",
+      "/copilot/runs?limit=5",
+      "/recommendations?limit=5",
+      "/attribution/summary"
+    ];
+    const responses = await Promise.all(paths.map(async (path) => {
+      const response = await fetch("/api/backend" + path);
+      return { path, status: response.status };
+    }));
+    return responses;
+  });
+  expect(workspaceEndpoints.every((item) => item.status === 200)).toBe(true);
+
+  await page.goto("/copilot");
+  await expect(page.getByRole("heading", { name: "Work through a question with evidence." })).toBeVisible();
+  const investigationQuestion = "Review unresolved delivery complaint";
+  await page.getByPlaceholder("For example: Review recent unresolved delivery issues").fill(investigationQuestion);
+  await page.getByRole("button", { name: "Create investigation" }).click();
+  await expect(page.getByText(investigationQuestion)).toBeVisible();
+  await page.getByRole("button", { name: "Begin investigation" }).click();
+  await page.getByRole("button", { name: "Gather verified events" }).click();
+  await expect(page.getByText("Connected event records were matched to your question. The facts below link to their source events.")).toBeVisible();
+  await expect(page.getByText("Evidence gathered")).toBeVisible();
+});
