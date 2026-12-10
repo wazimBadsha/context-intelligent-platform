@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Recommendation",
+  "type": "object",
+  "required": [
+    "tenant_id", "customer_id", "action_type", "strategy_used",
+    "priority_score", "confidence", "title", "explanation", "status",
+    "observed_facts", "inferred_signals", "unknown_gaps", "uncertainty_notes",
+    "is_holdout", "evidence_refs", "suggested_action"
+  ],
+  "properties": {
+    "tenant_id": { "type": "string", "format": "uuid" },
+    "customer_id": { "type": ["string", "null"], "format": "uuid" },
+    "action_type": { "type": "string", "enum": ["winback_followup", "resolve_complaint", "quote_followup", "cross_sell", "stock_check"] },
+    "strategy_used": { "type": "string", "enum": ["rules_and_stats_v1", "classical_item_sim_v1", "lgbm_ranker_v1"] },
+    "priority_score": { "type": "number", "minimum": 0, "maximum": 1 },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+    "title": { "type": "string", "maxLength": 140 },
+    "explanation": { "type": "string", "minLength": 1 },
+    "status": { "type": "string", "enum": ["PENDING_REVIEW", "APPROVED", "EDITED_AND_APPROVED", "REJECTED", "EXECUTED", "EXPIRED", "HOLDOUT_SUPPRESSED"] },
+    "observed_facts": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "required": ["event_id", "fact", "occurred_at"],
+        "properties": {
+          "event_id": { "type": "string", "format": "uuid" },
+          "fact": { "type": "string", "minLength": 1 },
+          "occurred_at": { "type": "string", "format": "date-time" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "inferred_signals": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "required": ["hypothesis", "metric_name", "metric_value", "confidence"],
+        "properties": {
+          "hypothesis": { "type": "string", "minLength": 1 },
+          "metric_name": { "type": "string", "minLength": 1 },
+          "metric_value": {},
+          "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "unknown_gaps": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+    "uncertainty_notes": { "type": "string", "minLength": 1 },
+    "is_holdout": { "type": "boolean" },
+    "evidence_refs": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "required": ["event_id", "reason"],
+        "properties": {
+          "event_id": { "type": "string", "format": "uuid" },
+          "reason": { "type": "string", "minLength": 1 },
+          "metric_name": { "type": "string" },
+          "metric_value": {}
+        },
+        "additionalProperties": false
+      }
+    },
+    "suggested_action": {
+      "type": "object", "required": ["channel", "recipient", "draft_message"],
+      "properties": {
+        "channel": { "type": "string", "enum": ["whatsapp", "email", "internal_task"] },
+        "recipient": { "type": "string", "minLength": 1 },
+        "subject": { "type": ["string", "null"] },
+        "draft_message": { "type": "string", "minLength": 1 },
+        "sku": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": true
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "action_type": { "not": { "const": "stock_check" } } }, "required": ["action_type"] },
+      "then": { "properties": { "customer_id": { "type": "string", "format": "uuid" } } }
+    },
+    {
+      "if": { "properties": { "action_type": { "const": "stock_check" } }, "required": ["action_type"] },
+      "then": { "properties": { "customer_id": { "type": "null" }, "suggested_action": { "properties": { "channel": { "const": "internal_task" }, "sku": { "type": "string", "minLength": 1 } }, "required": ["sku"] } } }
+    },
+    {
+      "if": { "properties": { "is_holdout": { "const": true } }, "required": ["is_holdout"] },
+      "then": { "properties": { "status": { "const": "HOLDOUT_SUPPRESSED" } } },
+      "else": { "properties": { "status": { "not": { "const": "HOLDOUT_SUPPRESSED" } } } } 
+    }
+  ],
+  "additionalProperties": false
+}

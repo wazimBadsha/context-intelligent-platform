@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CopilotRun",
+  "type": "object",
+  "required": ["tenant_id", "initiated_by", "query_text", "state", "observed_facts", "inferred_signals", "unknown_gaps"],
+  "properties": {
+    "tenant_id": { "type": "string", "format": "uuid" },
+    "customer_id": { "type": ["string", "null"], "format": "uuid" },
+    "initiated_by": { "type": "string", "minLength": 1 },
+    "query_text": { "type": "string", "minLength": 1 },
+    "state": {
+      "type": "string",
+      "enum": ["IDLE", "INVESTIGATING", "CLARIFICATION_REQUIRED", "EVIDENCE_READY", "LOW_CONFIDENCE", "ACTION_PREPARED", "APPROVED", "FAILED"]
+    },
+    "clarification_prompt": { "type": ["string", "null"] },
+    "observed_facts": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["event_id", "fact"],
+        "properties": {
+          "event_id": { "type": "string", "format": "uuid" },
+          "fact": { "type": "string" },
+          "occurred_at": { "type": "string", "format": "date-time" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "inferred_signals": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["hypothesis", "confidence"],
+        "properties": {
+          "hypothesis": { "type": "string" },
+          "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+        },
+        "additionalProperties": true
+      }
+    },
+    "unknown_gaps": { "type": "array", "items": { "type": "string" } },
+    "confidence": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+    "recommendation_id": { "type": ["string", "null"], "format": "uuid" },
+    "error_detail": { "type": ["string", "null"] }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "state": { "const": "CLARIFICATION_REQUIRED" } }, "required": ["state"] },
+      "then": { "required": ["clarification_prompt"], "properties": { "clarification_prompt": { "type": "string", "minLength": 5 } } }
+    },
+    {
+      "if": { "properties": { "state": { "const": "EVIDENCE_READY" } }, "required": ["state"] },
+      "then": { "properties": { "observed_facts": { "type": "array", "minItems": 1 } } }
+    },
+    {
+      "if": { "properties": { "state": { "enum": ["ACTION_PREPARED", "APPROVED"] } }, "required": ["state"] },
+      "then": { "required": ["recommendation_id"], "properties": { "recommendation_id": { "type": "string", "format": "uuid" } } }
+    },
+    {
+      "if": { "properties": { "state": { "const": "FAILED" } }, "required": ["state"] },
+      "then": { "required": ["error_detail"], "properties": { "error_detail": { "type": "string", "minLength": 3 } } }
+    }
+  ],
+  "additionalProperties": false
+}

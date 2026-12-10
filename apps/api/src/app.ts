@@ -6,6 +6,7 @@ import { assertTenantAuthConfiguration, registerTenantContext } from "./middlewa
 import { registerIngestionRoutes } from "./modules/ingestion/routes";
 import type { RawUploadStorage } from "./modules/ingestion/storage";
 import { registerGovernanceRoutes } from "./modules/governance/routes";
+import { registerCopilotRoutes } from "./modules/copilot/routes";
 
 export async function buildApp(dependencies: {
   pool: Pool;
@@ -23,5 +24,6 @@ export async function buildApp(dependencies: {
   registerTenantContext(app);
   registerIngestionRoutes(app, dependencies);
   registerGovernanceRoutes(app, dependencies.pool);
+  registerCopilotRoutes(app, dependencies.pool);
   return app;
 }

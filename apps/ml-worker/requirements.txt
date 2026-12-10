@@ -1,0 +1,8 @@
+psycopg[binary]==3.2.4
+pandas==2.2.3
+jsonschema==4.23.0
+pytest==8.3.4
+mypy==1.14.1
+lightgbm==4.5.0
+scikit-learn==1.6.1
+mlflow-skinny==2.19.0
