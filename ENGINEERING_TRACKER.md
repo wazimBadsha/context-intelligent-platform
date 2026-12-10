@@ -36,7 +36,7 @@ Additional mandatory controls: forced PostgreSQL RLS using non-superuser `app_us
 |---|---|---|---|
 | 0 | Repo scaffold, PostgreSQL 16 + pgvector 0.8+, Redis, LocalStack S3/SQS, CI, base migrations | **COMPLETE — RUNTIME VALIDATED** | Live PostgreSQL 16.16 + pgvector 1.0.0; migrations 001–003; non-superuser `app_user`; S3 upload archive; Compose configuration; CI run #14 green |
 | 1 | Contracts, messy CSV ingestion/quarantine, identity resolution, DPDP consent/erasure, tenant isolation | **COMPLETE — VALIDATION GATE PASSED** | Six live integration tests passed: forced RLS, HNSW vector isolation, fail-closed context, CSV/XLSX idempotency/quarantine, identity provenance, DPDP audit/erasure, and JWT tenant-claim enforcement |
-| 2 | Three-tier temporal memory, feature generation, strategy routing, evidence/policy engine, PII-safe LLM, 8-state Copilot | NOT STARTED | Decay/router/evidence/privacy tests and all Copilot lifecycle-state tests |
+| 2 | Three-tier temporal memory, feature generation, strategy routing, evidence/policy engine, PII-safe LLM, 8-state Copilot | **COMPLETE — CI VERIFIED** | CI #55 green: 36/36 Python tests, 7/7 TypeScript integration tests, MyPy clean (18 files), strict TypeScript pass, and all three Draft 2020-12 contract schemas valid against live PostgreSQL 16.16 + pgvector 1.0.0 as `app_user` |
 | 3 | Approval state machine, idempotent Action Gateway, holdout-aware outcome measurement | NOT STARTED | Unauthorized/expired/revoked/holdout dispatch rejection, approved idempotent dispatch, attribution tests |
 | 4 | Six-screen Next.js workspace and synthetic multi-channel e-commerce demo | NOT STARTED | E2E coverage for Overview, Intelligence, Customers, Context Explorer, Copilot, Connections |
 
@@ -58,13 +58,24 @@ Additional mandatory controls: forced PostgreSQL RLS using non-superuser `app_us
 | `apps/api/src/modules/governance/` | Consent lifecycle, PII erasure and audit logging | `GRANTED`, `REVOKED`, `ERASURE_REQUESTED`, `ERASED`, cross-table redaction and audit immutability test passed |
 | `apps/api/src/middleware/tenantContext.ts` | Tenant-scoped transaction context sourced from verified JWT claims | Unsigned access rejected; caller-controlled tenant header switching rejected; `SET LOCAL` RLS tests passed |
 
+## Phase 2 implementation files
+
+| File | Purpose | Current verification |
+|---|---|---|
+| `db/migrations/004_phase2_intelligence.sql` | Phase 2 temporal-memory, feature and intelligence persistence schema | Applied successfully to live PostgreSQL 16.16 in CI as part of migrations 001–004 |
+| `contracts/recommendation.schema.json` and `contracts/copilot_run.schema.json` | Recommendation and Copilot contracts using JSON Schema Draft 2020-12 | JSON parsed and schemas compiled by AJV; all three `contracts/*.schema.json` files also passed Python `Draft202012Validator.check_schema` |
+| `apps/ml-worker/src/features/`, `memory/`, `router/`, `strategies/`, `llm/`, and `worker.py` | Feature generation, temporal decay, tenant-aware strategy selection, policy/holdout controls, evidence context, PII redaction and safe LLM fallback | `mypy src` passed for 18 source files; Python integration and unit suite passed 36/36 |
+| `apps/api/src/modules/copilot/` | Tenant-owned Copilot run lifecycle, transition invariants and contract validation | Live PostgreSQL API integration suite passed 7/7; lifecycle test exercises all eight states and tenant/evidence invariants |
+| `apps/api/tests/copilot_lifecycle.test.ts` | Copilot state-machine integration coverage | Passed in CI against live PostgreSQL 16 + pgvector |
+| `apps/ml-worker/tests/` | Phase 2 integration, privacy, strategy-router and temporal-memory coverage | 36 tests passed, 0 failed |
+
 ## Mandatory acceptance scenarios
 
-1. **Tenant isolation:** Tenant A cannot read Tenant B across tenant-owned tables and HNSW cosine-similarity results. Unset tenant context fails closed. API tenant scope is sourced from a verified HS256 JWT claim; unsigned requests and attempts to override the claim with `x-tenant-id` are rejected. Tests run as `app_user`, not a superuser or table owner. Worker/LLM prompt-context isolation remains a later-phase dependency.
+1. **Tenant isolation:** Tenant A cannot read Tenant B across tenant-owned tables and HNSW cosine-similarity results. Unset tenant context fails closed. API tenant scope is sourced from a verified HS256 JWT claim; unsigned requests and attempts to override the claim with `x-tenant-id` are rejected. Tests run as `app_user`, not a superuser or table owner. Worker/LLM prompt-context isolation is verified by the Phase 2 worker integration test `test_worker_temporal_memory_recommendations_and_prompt_context_are_tenant_isolated`.
 2. **Messy CSV:** 10 valid rows ingest, 2 duplicates remain idempotent, 3 malformed rows enter `ingestion_quarantine` with actionable row-level errors.
 3. **Identity resolution:** normalized exact email/phone identifiers link deterministically; ambiguous name-only matches remain `PROPOSED`.
-4. **Strategy and temporal decay:** cold-start and mature tenants route per plan; high-risk work remains deterministic; temporal weight halves at the configured half-life.
-5. **Approvals and holdouts:** pending, holdout, expired and revoked-consent dispatches fail; approved dispatch is idempotent; holdout outcomes remain separate and never enter drafting/approval.
+4. **Strategy and temporal decay:** cold-start and mature tenants route per plan; high-risk and deterministic triggers remain on rules; LightGBM requires both maturity thresholds; temporal weight halves at the configured half-life. These routing and decay cases passed in Phase 2 CI.
+5. **Holdouts and dispatch boundary:** Phase 2 verifies deterministic holdout assignment, persistent holdout suppression and no LLM drafting for holdouts. Dispatch rejection/idempotency remains a Phase 3 gate and is not started in this review.
 6. **Evidence, privacy and Copilot:** exact event IDs are present in evidence; observed/inferred/unknown remain separate; PII redaction and anti-profiling tests pass; all eight Copilot states and transitions are tested.
 7. **DPDP and audit:** revoked consent blocks outreach; erasure scrubs dependent PII and appends audit; application role cannot UPDATE or DELETE audit rows.
 
@@ -78,6 +89,18 @@ Additional mandatory controls: forced PostgreSQL RLS using non-superuser `app_us
 - Covered tests: DPDP consent/erasure + immutable audit; cross-channel identity; messy CSV ingestion + re-upload idempotency + raw S3 archive; XLSX parsing; RLS + pgvector HNSW + unset-context fail-closed; verified JWT tenant context and forged-header rejection.
 - Docker Compose configuration validation passed. Redis 7 remains part of the local Compose stack but is not started in CI because none of the Phase 0/1 acceptance tests depend on it.
 - Runtime configuration: deployments must provision `JWT_SECRET` (at least 32 random bytes); `JWT_ISSUER` and `JWT_AUDIENCE` can further restrict accepted tokens. The API deliberately ignores `x-tenant-id` and `x-actor-id` as authority sources.
+
+## Phase 2 runtime and integration evidence
+
+- Latest verified green CI run [#55](https://github.com/wazimBadsha/context-intelligent-platform/actions/runs/48490194456): **SUCCESS** on commit `3970c8097bb2b1f6733a941efaaf2e1c2f717a6e`.
+- Database service: PostgreSQL **16.16** with pgvector **1.0.0**. The job verified `app_user | f` (`rolsuper = false`) and ran Phase 0, Phase 1 and Phase 2 migrations 001–004 against the live service.
+- Early AJV gate parsed and compiled all 3 `contracts/*.schema.json` files; the independent Python Draft 2020-12 validator also checked all 3 schemas successfully.
+- Strict TypeScript: **PASS**. `npm test`: **7 tests, 7 passed, 0 failed**.
+- `mypy src`: **PASS — 18 source files, no issues**.
+- `pytest -v`: **36 passed, 0 failed** (3 third-party deprecation warnings; no test failures).
+- The Python suite includes 8 live Phase 2 integration tests covering the two-tenant synthetic fixture, feature flags, consent/cooldown/stock policy, revoked customers, deterministic holdouts and suppression, tenant-isolated temporal memory and prompt context, and tenant-isolated LLM fallback/cache budgets.
+- The 36 Python tests also include PII redaction and anti-profiling, strategy routing/maturity thresholds, and temporal-decay boundary tests. Additional regression cases cover formatted Indian mobile numbers.
+- Synthetic test data was generated for two isolated ecommerce tenants (100 customers per tenant) by the CI seed script while connected as `app_user`.
 
 ## Migration and CI evidence
 
@@ -97,4 +120,4 @@ The misplaced project files and temporary workflow were removed from `airtag-net
 
 ## Next action
 
-Phase 0 Runtime Validation and the complete Phase 1 Validation Gate are complete for the requested scope. **Do not start Phase 2 in this iteration.** Phase 2 remains NOT STARTED and still requires temporal memory decay, feature generation, strategy routing, evidence/policy governance, PII-safe LLM orchestration and the eight-state Copilot lifecycle tests. Open PR #2 for review with the CI #14 evidence.
+Phase 0 Runtime Validation, Phase 1 Governance, and Phase 2 Intelligence/Copilot are complete for the validated scope. **Do not start Phase 3 in this iteration.** Phase 3 remains NOT STARTED and still requires the approval state machine, idempotent Action Gateway, dispatch safety and holdout-aware outcome measurement. Open the Phase 2 review PR using the verified CI #55 evidence; keep it open for review and do not merge it.
