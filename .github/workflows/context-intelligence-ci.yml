@@ -263,7 +263,7 @@ jobs:
 
       - name: Install Playwright Chromium
         working-directory: apps/web
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install chromium
 
       - name: Start API against live PostgreSQL as app_user
         run: |
