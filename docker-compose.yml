@@ -13,6 +13,7 @@ services:
       - ./db/init/00-create-app-user.sh:/docker-entrypoint-initdb.d/00-create-app-user.sh:ro
       - ./db/migrations/001_initial_schema.sql:/docker-entrypoint-initdb.d/10-initial-schema.sql:ro
       - ./db/migrations/002_rls_policies.sql:/docker-entrypoint-initdb.d/20-rls-policies.sql:ro
+      - ./db/migrations/003_phase1_governance.sql:/docker-entrypoint-initdb.d/30-phase1-governance.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_ADMIN_USER:-postgres} -d ${POSTGRES_DB:-context_intelligence}"]
       interval: 5s

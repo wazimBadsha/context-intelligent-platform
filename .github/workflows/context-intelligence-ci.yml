@@ -1,22 +1,113 @@
-name: Context Intelligence Phase 0 CI
+name: Context Intelligence Phase 0 Runtime and Phase 1 CI
+
 on:
   pull_request:
     paths: ['**']
   push:
     branches: [main, 'feat/**', 'fix/**']
+
+permissions:
+  contents: read
+
 jobs:
-  phase0-static:
+  phase0-runtime-and-phase1:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: context_intelligence
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d context_intelligence"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 30
+
+    env:
+      APP_DATABASE_URL: postgresql://app_user:ci-app-user-password@127.0.0.1:5432/context_intelligence
+      S3_ENDPOINT: http://127.0.0.1:4566
+      S3_BUCKET: context-intelligence-raw-ci
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+
     steps:
       - uses: actions/checkout@v4
-      - name: Validate migration and RLS bootstrap
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install PostgreSQL client
         run: |
-          test -s db/migrations/001_initial_schema.sql
-          test -s db/migrations/002_rls_policies.sql
-          grep -q 'FORCE ROW LEVEL SECURITY' db/migrations/002_rls_policies.sql
-          grep -q 'CREATE EXTENSION IF NOT EXISTS vector' db/migrations/001_initial_schema.sql
-          test -s db/init/00-create-app-user.sh
-      - name: Validate Compose
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Start LocalStack S3-compatible storage
+        run: |
+          docker run -d --name context-intelligence-localstack \
+            -p 4566:4566 \
+            -e SERVICES=s3 \
+            -e AWS_DEFAULT_REGION=us-east-1 \
+            localstack/localstack:3
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4566/_localstack/health >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs context-intelligence-localstack
+          exit 1
+
+      - name: Provision the non-superuser app_user role
+        env:
+          PGHOST: 127.0.0.1
+          POSTGRES_USER: postgres
+          POSTGRES_DB: context_intelligence
+          POSTGRES_PASSWORD: postgres
+          APP_USER_PASSWORD: ci-app-user-password
+        run: sh db/init/00-create-app-user.sh
+
+      - name: Apply Phase 0 and Phase 1 migrations to live PostgreSQL 16
+        env:
+          ADMIN_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/context_intelligence
+        run: |
+          psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/001_initial_schema.sql
+          psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/002_rls_policies.sql
+          psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/003_phase1_governance.sql
+          psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT version();"
+          psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT extversion FROM pg_extension WHERE extname = 'vector';"
+          psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT rolname, rolsuper FROM pg_roles WHERE rolname = 'app_user';"
+
+      - name: Seed immutable integration-test tenant fixtures
+        env:
+          ADMIN_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/context_intelligence
+        run: |
+          psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO tenants (id, name, vertical) VALUES
+            ('10000000-0000-4000-8000-000000000001', 'RLS Tenant A', 'ecommerce'),
+            ('10000000-0000-4000-8000-000000000002', 'RLS Tenant B', 'ecommerce'),
+            ('10000000-0000-4000-8000-000000000010', 'Ingestion Tenant', 'ecommerce'),
+            ('10000000-0000-4000-8000-000000000011', 'Identity Tenant', 'ecommerce'),
+            ('10000000-0000-4000-8000-000000000012', 'DPDP Tenant', 'ecommerce')
+          ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name;
+          SQL
+
+      - name: Validate Docker Compose configuration
         run: |
           cp .env.example .env
+          sed -i 's/replace-with-local-secret/ci-secret/g' .env
           docker compose config --quiet
+
+      - name: Install API dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Strict TypeScript check
+        run: npm run typecheck
+
+      - name: Run live PostgreSQL and LocalStack integration suites
+        run: npm test
