@@ -36,7 +36,7 @@ cd context-intelligent-platform
 npm run demo
 ```
 
-The bootstrap script creates `.env` with fresh local secrets when needed, starts PostgreSQL + pgvector, Redis and LocalStack, applies migrations 001–005, provisions two synthetic tenants, seeds their multi-channel events, runs the Python intelligence worker, and starts the API and web workspace.
+The bootstrap script creates `.env` with fresh local secrets when needed, starts PostgreSQL + pgvector, Redis and LocalStack, applies migrations 001–006, provisions two synthetic tenants, seeds their multi-channel events, runs the Python intelligence worker, and starts the API and web workspace.
 
 Open:
 

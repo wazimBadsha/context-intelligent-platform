@@ -90,6 +90,7 @@ if [[ -z "$(db_admin -Atqc "SELECT to_regclass('public.tenants')")" ]]; then
 fi
 db_admin -f /docker-entrypoint-initdb.d/40-phase2-intelligence.sql
 db_admin -f /docker-entrypoint-initdb.d/50-phase3-action-gateway.sql
+db_admin -f /docker-entrypoint-initdb.d/60-phase4-workspace.sql
 db_admin <<SQL
 ALTER ROLE app_user WITH LOGIN PASSWORD '${APP_USER_PASSWORD}';
 INSERT INTO tenants (id, name, vertical) VALUES

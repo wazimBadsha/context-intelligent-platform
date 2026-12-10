@@ -134,7 +134,7 @@ jobs:
           APP_USER_PASSWORD: ci-app-user-password
         run: sh db/init/00-create-app-user.sh
 
-      - name: Apply all Phase 0–3 migrations to live PostgreSQL 16
+      - name: Apply all Phase 0–4 migrations to live PostgreSQL 16
         env:
           ADMIN_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/context_intelligence
         run: |
@@ -143,6 +143,7 @@ jobs:
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/003_phase1_governance.sql
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/004_phase2_intelligence.sql
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/005_phase3_action_gateway.sql
+          psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/006_phase4_workspace.sql
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT version();"
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT extversion FROM pg_extension WHERE extname = 'vector';"
           psql "$ADMIN_DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT rolname, rolsuper FROM pg_roles WHERE rolname = 'app_user';"
