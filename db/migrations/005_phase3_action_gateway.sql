@@ -7,6 +7,27 @@ ALTER TABLE action_outcomes
   ADD COLUMN IF NOT EXISTS negative_observed BOOLEAN NOT NULL DEFAULT FALSE,
   ADD COLUMN IF NOT EXISTS measurement_details JSONB NOT NULL DEFAULT '{}'::jsonb;
 
+-- The Phase 0-2 outcome table did not persist a channel column. Add it
+-- before applying the Phase 3 channel constraint, backfilling historical
+-- records from the recommendation's approved/suggested channel.
+ALTER TABLE action_outcomes
+  ADD COLUMN IF NOT EXISTS channel TEXT;
+
+UPDATE action_outcomes ao
+   SET channel = COALESCE(r.suggested_action->>'channel', 'internal_task')
+  FROM recommendations r
+ WHERE r.tenant_id = ao.tenant_id
+   AND r.id = ao.recommendation_id
+   AND ao.channel IS NULL;
+
+UPDATE action_outcomes
+   SET channel = 'internal_task'
+ WHERE channel IS NULL;
+
+ALTER TABLE action_outcomes
+  ALTER COLUMN channel SET DEFAULT 'internal_task',
+  ALTER COLUMN channel SET NOT NULL;
+
 ALTER TABLE action_outcomes
   DROP CONSTRAINT IF EXISTS action_outcomes_delivery_status_check;
 ALTER TABLE action_outcomes
