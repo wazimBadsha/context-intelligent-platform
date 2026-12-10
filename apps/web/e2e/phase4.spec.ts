@@ -158,7 +158,7 @@ test("CSV ingestion, quarantine, approval, mocked dispatch and tenant isolation"
   const investigationQuestion = "Review unresolved delivery complaint";
   await page.getByPlaceholder("For example: Review recent unresolved delivery issues").fill(investigationQuestion);
   await page.getByRole("button", { name: "Create investigation" }).click();
-  await expect(page.getByText(investigationQuestion)).toBeVisible();
+  await expect(page.getByRole("heading", { name: investigationQuestion })).toBeVisible();
   await page.getByRole("button", { name: "Begin investigation" }).click();
   await page.getByRole("button", { name: "Gather verified events" }).click();
   await expect(page.getByText("Connected event records were matched to your question. The facts below link to their source events.")).toBeVisible();

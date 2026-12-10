@@ -114,7 +114,7 @@ def seed_tenant(connection: psycopg.Connection[Any], tenant_id: str) -> dict[str
         for sequence in (1, 2, 3)
     ]
 
-    for review_case in ("confirm", "reject"):
+    for review_case in ("confirm-1", "reject-1", "confirm-2", "reject-2", "confirm-3", "reject-3"):
         source_identifier = "phase4-review-" + review_case + "-" + tenant_id
         connection.execute(
             """
